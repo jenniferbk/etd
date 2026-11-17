@@ -153,7 +153,7 @@ live database:
 cd server
 npx tsx scripts/seed-codebook.ts \
   --db "$ETD_DB_PATH" \
-  --group-name "[VERIFY with Jennifer: research group's name on COMS]" \
+  --group-name "COMS" \
   --seed seeds/research-codebook.json
 # Seeded group "...": 34 added, 0 updated, 0 unchanged.
 # (If the codebook already exists with the six default kinds, it prints
