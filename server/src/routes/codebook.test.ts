@@ -29,7 +29,8 @@ describe('codebook', () => {
     const got = await request(app).get('/api/groups/1/codebook').set(auth(adminToken));
     expect(got.body.kinds.map((k: { id: string }) => k.id)).toEqual(['a', 'b', 'c']);
     expect(got.body.kinds[0]).toEqual({
-      id: 'a', label: 'Restates', category: 'Cat 1', type: 'other', status: 'active', mergedInto: null, position: 0,
+      id: 'a', label: 'Restates', category: 'Cat 1', categoryId: expect.any(String), type: 'other',
+      status: 'active', mergedInto: null, position: 0,
     });
     expect((await init(app, adminToken)).status).toBe(409);
   });
@@ -125,6 +126,141 @@ describe('codebook', () => {
     const log = await request(app).get('/api/groups/1/codebook/log').set(auth(adminToken));
     expect(log.body.entries.filter((e: { action: string }) => e.action === 'seed')).toHaveLength(2);
   });
+  describe('categories', () => {
+    const cb = (path = '') => `/api/groups/1/codebook${path}`;
+
+    it('GET returns categories and each kind\'s categoryId and category label', async () => {
+      const { app, adminToken } = await makeTestServer();
+      await init(app, adminToken);
+      const got = await request(app).get(cb()).set(auth(adminToken));
+      expect(got.status).toBe(200);
+      const cats = got.body.categories as { id: string; label: string; type: string; status: string; position: number }[];
+      expect(cats.map((c) => [c.label, c.type, c.status])).toEqual([
+        ['Cat 1', 'other', 'active'], ['Cat 2', 'question', 'active'],
+      ]);
+      expect(cats.map((c) => c.position)).toEqual([0, 1]);
+      const byLabel = Object.fromEntries(cats.map((c) => [c.label, c.id]));
+      const kinds = got.body.kinds as { id: string; category: string; categoryId: string }[];
+      expect(kinds.map((k) => [k.id, k.category, k.categoryId])).toEqual([
+        ['a', 'Cat 1', byLabel['Cat 1']], ['b', 'Cat 2', byLabel['Cat 2']], ['c', 'Cat 2', byLabel['Cat 2']],
+      ]);
+    });
+
+    it('adding a kind with a category label creates the category once, per type', async () => {
+      const { app, adminToken } = await makeTestServer();
+      const add = (label: string, type: string) =>
+        request(app).post(cb('/kinds')).set(auth(adminToken)).send({ label, category: 'Directing', type });
+      const one = await add('Tells', 'other');
+      const two = await add('Instructs', 'other');
+      expect(one.status).toBe(200);
+      expect(two.status).toBe(200);
+      expect(one.body.categoryId).toBe(two.body.categoryId);
+      expect(one.body.category).toBe('Directing');
+      const q = await add('Asks to direct', 'question');
+      expect(q.status).toBe(200);
+      expect(q.body.categoryId).not.toBe(one.body.categoryId);
+      const got = await request(app).get(cb()).set(auth(adminToken));
+      expect(got.body.categories.map((c: { label: string; type: string }) => [c.label, c.type]))
+        .toEqual([['Directing', 'other'], ['Directing', 'question']]);
+    });
+
+    it('POST /categories rejects a duplicate label in the same type (409) but allows it in the other type', async () => {
+      const { app, adminToken } = await makeTestServer();
+      const post = (label: string, type: string) =>
+        request(app).post(cb('/categories')).set(auth(adminToken)).send({ label, type });
+      const first = await post('Probing', 'question');
+      expect(first.status).toBe(200);
+      expect(first.body).toEqual({ id: expect.any(String), label: 'Probing', type: 'question', status: 'active', position: 0 });
+      const dup = await post('PROBING', 'question');
+      expect(dup.status).toBe(409);
+      expect(dup.body.error).toBe('category label already in use');
+      const other = await post('Probing', 'other');
+      expect(other.status).toBe(200);
+      expect(other.body.position).toBe(1);
+      const log = await request(app).get(cb('/log')).set(auth(adminToken));
+      const adds = log.body.entries.filter((e: { action: string }) => e.action === 'addCategory');
+      expect(adds).toHaveLength(2);
+      expect(adds[1]).toMatchObject({ kindId: first.body.id, before: null, after: first.body });
+    });
+
+    it('renaming a category changes every kind\'s category label in GET', async () => {
+      const { app, adminToken } = await makeTestServer();
+      await init(app, adminToken);
+      const before = await request(app).get(cb()).set(auth(adminToken));
+      const cat2 = before.body.categories.find((c: { label: string }) => c.label === 'Cat 2');
+      const p = await request(app).patch(cb(`/categories/${cat2.id}`)).set(auth(adminToken)).send({ label: 'Remembering' });
+      expect(p.status).toBe(200);
+      expect(p.body).toMatchObject({ id: cat2.id, label: 'Remembering', type: 'question' });
+      const got = await request(app).get(cb()).set(auth(adminToken));
+      expect(got.body.kinds.map((k: { id: string; category: string }) => [k.id, k.category]))
+        .toEqual([['a', 'Cat 1'], ['b', 'Remembering'], ['c', 'Remembering']]);
+      const missing = await request(app).patch(cb('/categories/nope')).set(auth(adminToken)).send({ label: 'X' });
+      expect(missing.status).toBe(404);
+      expect(missing.body.error).toBe('category not found');
+      await request(app).post(cb('/categories')).set(auth(adminToken)).send({ label: 'Other Q', type: 'question' });
+      const clash = await request(app).patch(cb(`/categories/${cat2.id}`)).set(auth(adminToken)).send({ label: 'other q' });
+      expect(clash.status).toBe(409);
+    });
+
+    it('retiring a category sets status retired and logs updateCategory', async () => {
+      const { app, adminToken } = await makeTestServer();
+      const made = await request(app).post(cb('/categories')).set(auth(adminToken)).send({ label: 'Probing', type: 'question' });
+      const p = await request(app).patch(cb(`/categories/${made.body.id}`)).set(auth(adminToken)).send({ status: 'retired' });
+      expect(p.status).toBe(200);
+      expect(p.body).toMatchObject({ id: made.body.id, label: 'Probing', status: 'retired' });
+      const got = await request(app).get(cb()).set(auth(adminToken));
+      expect(got.body.categories[0].status).toBe('retired');
+      const log = await request(app).get(cb('/log')).set(auth(adminToken));
+      expect(log.body.entries[0]).toMatchObject({
+        action: 'updateCategory', kindId: made.body.id, before: { status: 'active' }, after: { status: 'retired' },
+      });
+    });
+
+    it('PATCH kind with categoryId of the other type → 400', async () => {
+      const { app, adminToken } = await makeTestServer();
+      await init(app, adminToken);
+      const got = await request(app).get(cb()).set(auth(adminToken));
+      const otherCat = got.body.categories.find((c: { type: string }) => c.type === 'other');
+      const p = await request(app).patch(cb('/kinds/b')).set(auth(adminToken)).send({ categoryId: otherCat.id });
+      expect(p.status).toBe(400);
+      expect(p.body.error).toBe('category type does not match kind type');
+      // Same category id is fine when the type changes with it.
+      const ok = await request(app).patch(cb('/kinds/b')).set(auth(adminToken)).send({ categoryId: otherCat.id, type: 'other' });
+      expect(ok.status).toBe(200);
+      expect(ok.body).toMatchObject({ type: 'other', categoryId: otherCat.id, category: 'Cat 1' });
+    });
+
+    it('POST /kinds accepts a categoryId; an unknown or other-type id is 400', async () => {
+      const { app, adminToken } = await makeTestServer();
+      const cat = await request(app).post(cb('/categories')).set(auth(adminToken)).send({ label: 'Probing', type: 'question' });
+      const add = (body: object) => request(app).post(cb('/kinds')).set(auth(adminToken)).send(body);
+      const ok = await add({ label: 'Why', categoryId: cat.body.id, type: 'question' });
+      expect(ok.status).toBe(200);
+      expect(ok.body).toMatchObject({ categoryId: cat.body.id, category: 'Probing' });
+      expect((await add({ label: 'Nope', categoryId: 'missing', type: 'question' })).status).toBe(400);
+      const wrong = await add({ label: 'Wrong', categoryId: cat.body.id, type: 'other' });
+      expect(wrong.status).toBe(400);
+      expect(wrong.body.error).toBe('category type does not match kind type');
+      expect((await add({ label: 'No category', type: 'other' })).status).toBe(400);
+    });
+
+    it('PATCH kind type without category moves it to the same-label category of the new type', async () => {
+      const { app, adminToken } = await makeTestServer();
+      await init(app, adminToken);
+      const p = await request(app).patch(cb('/kinds/b')).set(auth(adminToken)).send({ type: 'other' });
+      expect(p.status).toBe(200);
+      expect(p.body).toMatchObject({ id: 'b', type: 'other', category: 'Cat 2' });
+      const got = await request(app).get(cb()).set(auth(adminToken));
+      const cats = got.body.categories as { id: string; label: string; type: string }[];
+      const newCat = cats.find((c) => c.label === 'Cat 2' && c.type === 'other')!;
+      expect(newCat).toBeDefined();
+      expect(p.body.categoryId).toBe(newCat.id);
+      // The question category stays for kind c.
+      const c = got.body.kinds.find((k: { id: string }) => k.id === 'c');
+      expect(c.categoryId).toBe(cats.find((x) => x.label === 'Cat 2' && x.type === 'question')!.id);
+    });
+  });
+
   it('seed aborts without writing when a label belongs to another unmerged kind', async () => {
     const { app, adminToken, db } = await makeTestServer();
     await request(app).post('/api/groups/1/codebook/init').set(auth(adminToken)).send({ kinds: [

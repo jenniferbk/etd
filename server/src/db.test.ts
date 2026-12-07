@@ -53,4 +53,39 @@ describe('openDb', () => {
     openDb(path).close();
     rmSync(dir, { recursive: true, force: true });
   });
+
+  it('migrate gives existing kinds category rows', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'etd-db-'));
+    const path = join(dir, 'old-codebook.db');
+    const old = new Database(path);
+    old.exec(`CREATE TABLE groups (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')));
+      CREATE TABLE codebook_kinds (
+        group_id INTEGER NOT NULL REFERENCES groups(id), id TEXT NOT NULL, label TEXT NOT NULL,
+        category TEXT NOT NULL, type TEXT NOT NULL CHECK (type IN ('question','other')),
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','retired')),
+        merged_into TEXT, position INTEGER NOT NULL, PRIMARY KEY (group_id, id));
+      INSERT INTO groups (id, name) VALUES (1, 'G');
+      INSERT INTO codebook_kinds (group_id, id, label, category, type, position) VALUES
+        (1, 'k1', 'One', 'Directing', 'other', 0),
+        (1, 'k2', 'Two', 'Directing', 'other', 1),
+        (1, 'k3', 'Three', 'Requesting an idea', 'question', 2);`);
+    old.close();
+
+    const db = openDb(path);
+    const cats = db.prepare('SELECT id, label, type FROM codebook_categories WHERE group_id = 1 ORDER BY position')
+      .all() as { id: string; label: string; type: string }[];
+    expect(cats.map((c) => [c.label, c.type])).toEqual([['Directing', 'other'], ['Requesting an idea', 'question']]);
+    const kinds = db.prepare('SELECT id, category_id FROM codebook_kinds ORDER BY position')
+      .all() as { id: string; category_id: string }[];
+    expect(kinds[0].category_id).toBe(cats[0].id);
+    expect(kinds[1].category_id).toBe(cats[0].id);
+    expect(kinds[2].category_id).toBe(cats[1].id);
+    db.close();
+    // re-opening creates no more rows
+    const again = openDb(path);
+    expect((again.prepare('SELECT COUNT(*) AS n FROM codebook_categories').get() as { n: number }).n).toBe(2);
+    again.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
 });
