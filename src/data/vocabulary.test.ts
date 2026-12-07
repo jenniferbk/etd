@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  categoryChoices, effectiveCategory, hasCategories, kindChoices, nextCode,
+  categoryChoices, effectiveCategory, groupOptions, hasCategories, kindChoices, nextCode,
   vocabularyFromCodebook, vocabularyFromStyleConfig,
 } from './vocabulary';
 import type { Vocabulary } from './vocabulary';
@@ -198,5 +198,32 @@ describe('vocabulary sources', () => {
         { id: 'k2', label: 'K2', type: 'question', categoryId: 'c1', retired: false },
       ],
     });
+  });
+});
+
+describe('groupOptions', () => {
+  it('groups consecutive kinds by category and keeps ungrouped options flat', () => {
+    const out = groupOptions(kindChoices(v, 'question', undefined, 'gone'));
+    expect(out).toEqual([
+      { value: '', label: '—' },
+      { group: 'Cat One', options: [
+        { value: 'k1', label: 'Kind One', group: 'Cat One' },
+        { value: 'k3', label: 'Kind Three', group: 'Cat One' },
+      ] },
+      { group: 'Cat Two', options: [{ value: 'k2', label: 'Kind Two', group: 'Cat Two' }] },
+      { group: '(no category)', options: [{ value: 'kNone', label: 'Loose', group: '' }] },
+      { value: 'gone', label: 'gone (not in codebook)' },
+    ]);
+  });
+
+  it('stays flat when no kind has a category', () => {
+    const flat: Vocabulary = {
+      categories: [],
+      kinds: [{ id: 'a', label: 'A', type: 'other', retired: false }],
+    };
+    expect(groupOptions(kindChoices(flat, 'other', undefined))).toEqual([
+      { value: '', label: '—' },
+      { value: 'a', label: 'A', group: '' },
+    ]);
   });
 });

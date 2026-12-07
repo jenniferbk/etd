@@ -28,6 +28,7 @@ import type {
 } from '../../types';
 import { InfoBoxShape } from './shapes/InfoBoxShape';
 import { ContextMenu } from './ContextMenu';
+import { CodeMovePopover } from './CodeMovePopover';
 import { Legend } from './shapes/Legend';
 import { SelectionRect } from './SelectionRect';
 import { useMarqueeSelection } from '../../hooks/useMarqueeSelection';
@@ -79,6 +80,10 @@ export function Canvas({ connectMode, onConnectionStart, connectingFrom }: Canva
     elementId: '',
     elementType: 'argument',
   });
+
+  // "Code move…" popover, opened from the context menu at the menu's position.
+  const [codeMove, setCodeMove] = useState<{ elementId: string; x: number; y: number } | null>(null);
+  const closeCodeMove = useCallback(() => setCodeMove(null), []);
 
   // Inline editing state
   const [editingElement, setEditingElement] = useState<DiagramElement | null>(null);
@@ -147,7 +152,6 @@ export function Canvas({ connectMode, onConnectionStart, connectingFrom }: Canva
     bringToFront,
     sendToBack,
     changeContributor,
-    changeSupportType,
     convertToArgument,
     convertToSupport,
     moveLegend,
@@ -744,19 +748,18 @@ export function Canvas({ connectMode, onConnectionStart, connectingFrom }: Canva
     [contextMenu.elementId, elements, updateElement, convertToArgument]
   );
 
+  // Cross-group only: argument → responsive move. A move's own type is set
+  // with "Code move…".
   const handleContextMenuConvertToSupport = useCallback(
     (supportType: SupportType) => {
-      if (!contextMenu.elementId) return;
-      const el = elements.find((e) => e.id === contextMenu.elementId);
-      if (!el) return;
-      if (el.type === 'support' || el.type === 'teacherSupport') {
-        changeSupportType(contextMenu.elementId, supportType);
-      } else {
-        convertToSupport(contextMenu.elementId, supportType);
-      }
+      if (contextMenu.elementId) convertToSupport(contextMenu.elementId, supportType);
     },
-    [contextMenu.elementId, elements, changeSupportType, convertToSupport]
+    [contextMenu.elementId, convertToSupport]
   );
+
+  const handleContextMenuCodeMove = useCallback(() => {
+    setCodeMove({ elementId: contextMenu.elementId, x: contextMenu.x, y: contextMenu.y });
+  }, [contextMenu.elementId, contextMenu.x, contextMenu.y]);
 
   // Handle double-click for inline editing
   const handleElementDoubleClick = useCallback(
@@ -1278,13 +1281,21 @@ export function Canvas({ connectMode, onConnectionStart, connectingFrom }: Canva
               ? handleContextMenuConvertToArgument
               : undefined
           }
-          onConvertToSupport={
-            (contextMenu.elementType === 'argument' ||
-             contextMenu.elementType === 'support' ||
-             contextMenu.elementType === 'teacherSupport')
-              ? handleContextMenuConvertToSupport
+          onConvertToSupport={contextMenu.elementType === 'argument' ? handleContextMenuConvertToSupport : undefined}
+          onCodeMove={
+            (contextMenu.elementType === 'support' || contextMenu.elementType === 'teacherSupport')
+              ? handleContextMenuCodeMove
               : undefined
           }
+        />
+      )}
+
+      {codeMove && (
+        <CodeMovePopover
+          elementId={codeMove.elementId}
+          x={codeMove.x}
+          y={codeMove.y}
+          onClose={closeCodeMove}
         />
       )}
 

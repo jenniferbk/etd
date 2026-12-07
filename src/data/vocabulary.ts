@@ -135,3 +135,21 @@ export function kindChoices(
   }
   return currentOption([NONE, ...options], currentId, findKind(v, currentId), type);
 }
+
+export interface PickerGroup { group: string; options: PickerOption[] }
+
+/** Options as a picker renders them: consecutive options with the same
+ *  `group` become one group (an `<optgroup>`); options with no `group` stay
+ *  flat. When no option names a real group, everything stays flat. */
+export function groupOptions(options: PickerOption[]): Array<PickerOption | PickerGroup> {
+  if (!options.some((o) => o.group)) return options;
+  const out: Array<PickerOption | PickerGroup> = [];
+  for (const o of options) {
+    if (o.group === undefined) { out.push(o); continue; }
+    const label = o.group || '(no category)';
+    const last = out[out.length - 1];
+    if (last && 'options' in last && last.group === label) last.options.push(o);
+    else out.push({ group: label, options: [o] });
+  }
+  return out;
+}

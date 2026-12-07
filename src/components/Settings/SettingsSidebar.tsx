@@ -77,7 +77,7 @@ export function SettingsSidebar({ config, selection, onSelect }: SettingsSidebar
 
       <div className="px-3 mt-4 mb-2">
         <span className="text-xs font-semibold uppercase tracking-wider" style={{ color: theme.sidebar.muted }}>
-          Subtypes
+          Kinds
         </span>
       </div>
       {SUBTYPE_TYPES.map((supportType) => {
@@ -90,7 +90,7 @@ export function SettingsSidebar({ config, selection, onSelect }: SettingsSidebar
             className={rowClass(active)}
             style={rowStyle(active)}
           >
-            {config.supportTypes[supportType].label} subtypes
+            {config.supportTypes[supportType].label} kinds
           </button>
         );
       })}

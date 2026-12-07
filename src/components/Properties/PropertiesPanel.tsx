@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Copy, MousePointer2, Trash2 } from 'lucide-react';
 import { useDiagramStore } from '../../store';
-import { findSubtype, visibleSubtypes } from '../../utils/styleResolver';
-import type { DiagramElement, CropArea, ArgumentType, ContributorType, SupportType, SupportSubtype, SupportContributor, ConnectionType, Connection } from '../../types';
+import { vocabularyFromStyleConfig } from '../../data/vocabulary';
+import type { DiagramElement, CropArea, ArgumentType, ContributorType, SupportType, SupportContributor, ConnectionType, Connection } from '../../types';
 import { isArgumentElement, isSupportElement, isTeacherSupportElement, isInfoBoxElement } from '../../types';
 import { theme } from '../../utils/theme';
 import { ImageUpload } from './ImageUpload';
+import { CodePicker } from './CodePicker';
 import { useImagePaste } from '../../hooks/useImagePaste';
 import { requiredWidthForImage } from '../../utils/imageLayout';
 import { straightenRouting } from '../../utils/orthogonalRouting';
@@ -46,7 +47,7 @@ const CONNECTION_TYPES: { value: ConnectionType; label: string }[] = [
 const DEFAULT_ARGUMENT_WIDTH = 180;
 
 export function PropertiesPanel() {
-  const { elements, selectedIds, updateElement, resizeElement, setElementImage, setElementImageSettings, changeSupportType, convertToArgument, convertToSupport, duplicateElements, removeElement } = useDiagramStore();
+  const { elements, selectedIds, updateElement, resizeElement, setElementImage, setElementImageSettings, setMoveCode, convertToArgument, convertToSupport, duplicateElements, removeElement } = useDiagramStore();
   const styleConfig = useDiagramStore((s) => s.styleConfig);
 
   const ARGUMENT_TYPES = (
@@ -57,15 +58,7 @@ export function PropertiesPanel() {
     ['action', 'question', 'other'] as const
   ).map((value) => ({ value, label: styleConfig.supportTypes[value].label }));
 
-  // Retired kinds are hidden from the dropdown unless the element already uses one.
-  const currentSubtype = (() => {
-    const sel = selectedIds.length === 1 ? elements.find((el) => el.id === selectedIds[0]) : undefined;
-    return sel && isSupportElement(sel) ? sel.subtype : undefined;
-  })();
-  const subtypeOptions = (list: typeof styleConfig.subtypes.other) =>
-    visibleSubtypes(list, currentSubtype).map((s) => ({ value: s.id, label: s.label }));
-  const OTHER_SUBTYPES = subtypeOptions(styleConfig.subtypes.other);
-  const QUESTION_SUBTYPES = subtypeOptions(styleConfig.subtypes.question);
+  const vocabulary = useMemo(() => vocabularyFromStyleConfig(styleConfig), [styleConfig]);
 
   const connections = useDiagramStore((s) => s.connections);
   const resetConnectionRouting = useDiagramStore((s) => s.resetConnectionRouting);
@@ -89,14 +82,6 @@ export function PropertiesPanel() {
     const toEl = elements.find((el) => el.id === selectedConnection.to);
     return !!fromEl && !!toEl && straightenRouting(selectedConnection, fromEl, toEl) !== null;
   }, [selectedConnection, elements]);
-
-  const isOrphanedSubtype = !!(
-    selectedElement &&
-    isSupportElement(selectedElement) &&
-    selectedElement.supportType !== 'action' &&
-    selectedElement.subtype !== undefined &&
-    !findSubtype(styleConfig, selectedElement.supportType, selectedElement.subtype)
-  );
 
   // Handle image changes - must be before early return for hooks rules
   const handleImageChange = useCallback(
@@ -486,47 +471,13 @@ export function PropertiesPanel() {
                 <select
                   value=""
                   onChange={(e) => {
-                    if (e.target.value) {
-                      const [supportType, subtype] = e.target.value.split(':') as [SupportType, SupportSubtype?];
-                      convertToSupport(selectedElement.id, supportType, subtype);
-                    }
+                    // The move is coded with the picker after converting.
+                    if (e.target.value) convertToSupport(selectedElement.id, e.target.value as SupportType);
                   }}
                   className="px-3 py-2 text-sm border rounded-lg transition-all duration-150 cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
                   style={selectStyle}
                 >
                   <option value="">To responsive move…</option>
-                  <option value="action">Action</option>
-                  <option value="question">Question</option>
-                  {QUESTION_SUBTYPES.length > 0 && (
-                    <optgroup label="Question subtypes">
-                      {QUESTION_SUBTYPES.map((subtype) => (
-                        <option key={subtype.value} value={`question:${subtype.value}`}>
-                          {subtype.label}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                  <optgroup label="Other responsive moves">
-                    {OTHER_SUBTYPES.map((subtype) => (
-                      <option key={subtype.value} value={`other:${subtype.value}`}>
-                        {subtype.label}
-                      </option>
-                    ))}
-                  </optgroup>
-                </select>
-              </div>
-            </>
-          )}
-          {(isSupportElement(selectedElement) || isTeacherSupportElement(selectedElement)) && (
-            <>
-              <div className="flex flex-col gap-1.5">
-                <label style={labelStyle}>Type</label>
-                <select
-                  value={selectedElement.supportType}
-                  onChange={(e) => changeSupportType(selectedElement.id, e.target.value as SupportType)}
-                  className="px-3 py-2 text-sm border rounded-lg transition-all duration-150 capitalize cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
-                  style={selectStyle}
-                >
                   {SUPPORT_TYPES.map((type) => (
                     <option key={type.value} value={type.value}>
                       {type.label}
@@ -534,6 +485,19 @@ export function PropertiesPanel() {
                   ))}
                 </select>
               </div>
+            </>
+          )}
+          {(isSupportElement(selectedElement) || isTeacherSupportElement(selectedElement)) && (
+            <>
+              <CodePicker
+                vocabulary={vocabulary}
+                code={{
+                  supportType: selectedElement.supportType,
+                  category: isSupportElement(selectedElement) ? selectedElement.category : undefined,
+                  subtype: selectedElement.subtype,
+                }}
+                onChange={(code) => setMoveCode(selectedElement.id, code)}
+              />
               {isSupportElement(selectedElement) && (
                 <div className="flex flex-col gap-1.5">
                   <label style={labelStyle}>Contributor</label>
@@ -555,43 +519,6 @@ export function PropertiesPanel() {
                   </select>
                 </div>
               )}
-              {selectedElement.supportType !== 'action' && (() => {
-                const subtypeOptions =
-                  selectedElement.supportType === 'question' ? QUESTION_SUBTYPES : OTHER_SUBTYPES;
-                // Hide the dropdown entirely when there are no subtypes defined for this
-                // supportType and the element has no orphan to display — nothing for the
-                // user to pick from. They can add subtypes in Settings.
-                if (subtypeOptions.length === 0 && !isOrphanedSubtype) return null;
-                return (
-                  <div className="flex flex-col gap-1.5">
-                    <label style={labelStyle}>Subtype</label>
-                    <select
-                      value={isOrphanedSubtype ? '__orphan__' : (selectedElement.subtype ?? '')}
-                      onChange={(e) =>
-                        changeSupportType(
-                          selectedElement.id,
-                          selectedElement.supportType,
-                          e.target.value as SupportSubtype,
-                        )
-                      }
-                      className="px-3 py-2 text-sm border rounded-lg transition-all duration-150 capitalize cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
-                      style={{ ...selectStyle, color: isOrphanedSubtype ? theme.danger.fg : selectStyle.color }}
-                    >
-                      {isOrphanedSubtype && (
-                        <option value="__orphan__" disabled>
-                          [Deleted Subtype — pick a new one]
-                        </option>
-                      )}
-                      <option value="">(none)</option>
-                      {subtypeOptions.map((subtype) => (
-                        <option key={subtype.value} value={subtype.value}>
-                          {subtype.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                );
-              })()}
               {isSupportElement(selectedElement) && (
                 <div className="flex flex-col gap-1.5">
                   <label style={labelStyle}>Associated with</label>
