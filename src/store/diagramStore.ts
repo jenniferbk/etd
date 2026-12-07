@@ -8,6 +8,7 @@ import type {
   AnalyticNote, NoteAnchor,
 } from '../types';
 import type { EpisodeFields } from '../types/episode';
+import type { MoveCode } from '../data/vocabulary';
 import type { StyleConfig } from '../types/styleConfig';
 import { applySubtypeStyleMigration, createCurrentDefaults, createV1_2_MigrationDefaults, normalizeStyleConfig } from '../utils/styleConfigDefaults';
 import { isArgumentElement, isInfoBoxElement, isSupportElement, isTeacherSupportElement } from '../types';
@@ -142,6 +143,8 @@ interface DiagramState {
   sendToBack: (id: string) => void;
   changeContributor: (id: string, contributor: ContributorType) => void;
   changeSupportType: (id: string, supportType: SupportType, subtype?: SupportSubtype) => void;
+  /** Writes a move's whole code (type, category, kind); absent fields are removed. */
+  setMoveCode: (id: string, code: MoveCode) => void;
   convertToArgument: (id: string, argumentType: ArgumentType) => void;
   convertToSupport: (id: string, supportType: SupportType, subtype?: SupportSubtype) => void;
 
@@ -516,6 +519,23 @@ export const useDiagramStore = create<DiagramState>()(
               supportType,
               subtype: newSubtype,
             } as typeof el;
+          }),
+        })),
+
+      setMoveCode: (id, code) =>
+        set((state) => ({
+          elements: state.elements.map((el) => {
+            if (el.id !== id) return el;
+            if (!isSupportElement(el) && !isTeacherSupportElement(el)) return el;
+            const { category: _c, subtype: _s, ...rest } = el as SupportElement;
+            void _c; void _s;
+            const next: Record<string, unknown> = { ...rest, supportType: code.supportType };
+            // 'action' never carries a category or kind.
+            if (code.supportType !== 'action') {
+              if (code.category !== undefined) next.category = code.category;
+              if (code.subtype !== undefined) next.subtype = code.subtype;
+            }
+            return next as unknown as typeof el;
           }),
         })),
 

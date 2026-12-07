@@ -671,3 +671,36 @@ describe('duplicateElements with a container in the selection', () => {
     expect(newQ.attachedTo?.connectionId).toBe(nc.id);
   });
 });
+
+describe('setMoveCode', () => {
+  it('setMoveCode writes category and subtype, and removes them when absent', () => {
+    useDiagramStore.setState({ elements: [sup('m'), arg('a')] });
+    const { setMoveCode } = useDiagramStore.getState();
+
+    setMoveCode('m', { supportType: 'question', category: 'c1', subtype: 'k1' });
+    let m = useDiagramStore.getState().elements[0] as SupportElement;
+    expect(m).toMatchObject({ supportType: 'question', category: 'c1', subtype: 'k1' });
+
+    setMoveCode('m', { supportType: 'question', category: 'c1' });
+    m = useDiagramStore.getState().elements[0] as SupportElement;
+    expect(m.category).toBe('c1');
+    expect('subtype' in m).toBe(false);
+
+    setMoveCode('m', { supportType: 'other' });
+    m = useDiagramStore.getState().elements[0] as SupportElement;
+    expect(m.supportType).toBe('other');
+    expect('category' in m).toBe(false);
+    expect('subtype' in m).toBe(false);
+
+    // Action never carries a category or kind, even if one is passed.
+    setMoveCode('m', { supportType: 'action', category: 'c1', subtype: 'k1' });
+    m = useDiagramStore.getState().elements[0] as SupportElement;
+    expect(m.supportType).toBe('action');
+    expect('category' in m).toBe(false);
+    expect('subtype' in m).toBe(false);
+
+    // Non-move elements are untouched.
+    setMoveCode('a', { supportType: 'question', category: 'c1' });
+    expect(useDiagramStore.getState().elements[1]).toEqual(arg('a'));
+  });
+});

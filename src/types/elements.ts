@@ -96,6 +96,8 @@ export interface SupportElement extends BaseElement {
   type: 'support';
   contributor: SupportContributor;
   supportType: SupportType;
+  /** Codebook category id (v1.11+). Absent on action moves and older files. */
+  category?: string;
   subtype?: SupportSubtype;
   associatedWith?: string;   // argument element id; sticky after first auto-suggest
 }
