@@ -3,7 +3,7 @@ import { sortGroups, filterGroups } from './groupView';
 import type { ComponentCell, ComponentGroup, MoveCell, ResolvedKind } from './types';
 
 const kind = (id: string, type: 'question' | 'other', category = 'cat'): ResolvedKind =>
-  ({ id, label: id, category, type, retired: false, missing: false });
+  ({ id, label: id, category, categoryId: `${type}:${category}`, type, retired: false, missing: false });
 const mc = (id: string, supportType: MoveCell['supportType'], k?: ResolvedKind, content = `move ${id}`): MoveCell =>
   ({ id, text: content, content, time: '', by: 't', supportType, ...(k ? { kind: k } : {}) });
 const cell = (id: string, o: Partial<ComponentCell> = {}): ComponentCell => ({

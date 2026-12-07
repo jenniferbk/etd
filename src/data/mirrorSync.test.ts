@@ -1,14 +1,19 @@
 import { describe, it, expect, vi } from 'vitest';
-import type { Codebook, CodebookKind } from './types';
+import type { Codebook, CodebookCategory, CodebookKind } from './types';
 import type { StyleConfig, Subtype } from '../types/styleConfig';
 import { createMirrorSync, type MirrorSyncDeps } from './mirrorSync';
 
 const kind = (o: Partial<CodebookKind> & { id: string }): CodebookKind => ({
-  label: o.id, category: 'cat', type: 'question', status: 'active', position: 0, ...o,
+  label: o.id, category: 'cat', categoryId: 'cat-id', type: 'question', status: 'active', position: 0, ...o,
 });
-const cb = (kinds: CodebookKind[]): Codebook => ({ groupId: 1, kinds });
+const CATEGORIES: CodebookCategory[] = [{ id: 'cat-id', label: 'cat', type: 'question', status: 'active', position: 0 }];
+const cb = (kinds: CodebookKind[]): Codebook => ({ groupId: 1, kinds, categories: CATEGORIES });
+// styleConfig as already mirrored from CATEGORIES.
 const sc = (question: Subtype[] = [], other: Subtype[] = []): StyleConfig =>
-  ({ argumentTypes: {}, supportTypes: {}, subtypes: { question, other, action: [] } }) as unknown as StyleConfig;
+  ({
+    argumentTypes: {}, supportTypes: {}, subtypes: { question, other, action: [] },
+    categories: [{ id: 'cat-id', label: 'cat', type: 'question' }],
+  }) as unknown as StyleConfig;
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 /** One simulated client: its own codebook copy and styleConfig. */
@@ -48,21 +53,30 @@ describe('createMirrorSync', () => {
   });
 
   it('does not re-mirror a remote styleConfig; refreshes the codebook instead', () => {
-    const c = client(cb([kind({ id: 'q1', label: 'Stale' })]), sc([{ id: 'q1', label: 'Fresh', category: 'cat' }]));
+    const c = client(cb([kind({ id: 'q1', label: 'Stale' })]), sc([{ id: 'q1', label: 'Fresh', category: 'cat', categoryId: 'cat-id' }]));
     c.sync.styleConfigChanged(true);
     expect(c.state.writes).toBe(0);
     expect(c.deps.refresh).toHaveBeenCalledTimes(1);
   });
 
   it('a remote styleConfig that already matches the mirror triggers nothing', () => {
-    const c = client(cb([kind({ id: 'q1', label: 'Q1' })]), sc([{ id: 'q1', label: 'Q1', category: 'cat' }]));
+    const c = client(cb([kind({ id: 'q1', label: 'Q1' })]), sc([{ id: 'q1', label: 'Q1', category: 'cat', categoryId: 'cat-id' }]));
     c.sync.styleConfigChanged(true);
     expect(c.deps.refresh).not.toHaveBeenCalled();
     expect(c.state.writes).toBe(0);
   });
 
+  it('a remote styleConfig with a stale category list refreshes the codebook', () => {
+    const stale = sc([{ id: 'q1', label: 'Q1', category: 'cat', categoryId: 'cat-id' }]);
+    stale.categories = [{ id: 'cat-id', label: 'old name', type: 'question' }];
+    const c = client(cb([kind({ id: 'q1', label: 'Q1' })]), stale);
+    c.sync.styleConfigChanged(true);
+    expect(c.deps.refresh).toHaveBeenCalledTimes(1);
+    expect(c.state.writes).toBe(0);
+  });
+
   it('asks ensure once per set of unknown ids', async () => {
-    const c = client(cb([kind({ id: 'q1' })]), sc([{ id: 'q1', label: 'q1', category: 'cat' }, { id: 'custom', label: 'C' }]));
+    const c = client(cb([kind({ id: 'q1' })]), sc([{ id: 'q1', label: 'q1', category: 'cat', categoryId: 'cat-id' }, { id: 'custom', label: 'C' }]));
     c.sync.styleConfigChanged(false);
     c.sync.styleConfigChanged(true);
     await flush();
@@ -73,7 +87,7 @@ describe('createMirrorSync', () => {
   it('two clients with different codebooks converge in a bounded number of writes', async () => {
     let server = cb([kind({ id: 'q1', label: 'New label' }), kind({ id: 'q2', label: 'Q2' })]);
     const stale = cb([kind({ id: 'q1', label: 'Old label' })]);
-    const start = sc([{ id: 'q1', label: 'Old label', category: 'cat' }]);
+    const start = sc([{ id: 'q1', label: 'Old label', category: 'cat', categoryId: 'cat-id' }]);
     const clients: ReturnType<typeof client>[] = [];
     let deliveries = 0;
     const deliver = (from: number) => {

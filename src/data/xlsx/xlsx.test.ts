@@ -21,19 +21,22 @@ const move = (id: string, supportType: string, assoc: string | undefined, o: Rec
 });
 const at = (timestamp: string) => ({ attribution: { speaker: '', timestamp } });
 
-const kind = (o: Partial<CodebookKind> & { id: string }): CodebookKind => ({
-  label: o.id, category: `cat ${o.id}`, type: 'question', status: 'active', position: 0, ...o,
-});
-const makeCb = (): Codebook => ({
-  groupId: 7,
-  kinds: [
+const kind = (o: Partial<CodebookKind> & { id: string }): CodebookKind => {
+  const k = { label: o.id, category: `cat ${o.id}`, type: 'question' as const, status: 'active' as const, position: 0, ...o };
+  return { categoryId: `${k.type}:${k.category}`, ...k };
+};
+const makeCb = (): Codebook => {
+  const kinds = [
     kind({ id: 'kq1', label: 'Clarify', category: 'Requesting clarification', position: 0 }),
     kind({ id: 'kq2', label: 'Justify', category: 'Requesting justification', position: 1 }),
     kind({ id: 'kq3', label: 'Old question', status: 'retired', position: 2 }),
     kind({ id: 'ko1', label: 'Revoice', category: 'Revoicing', type: 'other', position: 0 }),
     kind({ id: 'ko2', label: 'Praise', category: 'Evaluating', type: 'other', position: 1 }),
-  ],
-});
+  ];
+  // One category per kind's (type, category label), in kind order.
+  const categories = kinds.map((k, position) => ({ id: k.categoryId, label: k.category, type: k.type, status: 'active' as const, position }));
+  return { groupId: 7, kinds, categories };
+};
 
 const docA = (): LiveDoc => ({
   name: 'Episode A',

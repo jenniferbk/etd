@@ -13,16 +13,18 @@ interface CodebookState {
   byGroup: Record<number, Codebook>;
   refresh: (groupId: number) => Promise<Codebook>;
   ensure: (groupId: number, docs?: LiveDoc[]) => Promise<Codebook>;
-  addKind: (groupId: number, body: { id?: string; label: string; category: string; type: KindType }) => Promise<Codebook>;
-  updateKind: (groupId: number, kindId: string, patch: { label?: string; category?: string; type?: KindType; status?: 'active' | 'retired' }) => Promise<Codebook>;
+  addKind: (groupId: number, body: codebookApi.AddKindBody) => Promise<Codebook>;
+  updateKind: (groupId: number, kindId: string, patch: codebookApi.KindPatch) => Promise<Codebook>;
   mergeKind: (groupId: number, kindId: string, into: string) => Promise<Codebook>;
+  addCategory: (groupId: number, body: { label: string; type: KindType }) => Promise<Codebook>;
+  updateCategory: (groupId: number, categoryId: string, patch: { label?: string; status?: 'active' | 'retired' }) => Promise<Codebook>;
 }
 
 const isConflict = (e: unknown) => e instanceof ApiError && e.status === 409;
 
 export const useCodebookStore = create<CodebookState>((set) => {
-  const store = (groupId: number, kinds: Codebook['kinds']): Codebook => {
-    const cb = { groupId, kinds };
+  const store = (groupId: number, { kinds, categories }: codebookApi.CodebookLists): Codebook => {
+    const cb = { groupId, kinds, categories };
     set((s) => ({ byGroup: { ...s.byGroup, [groupId]: cb } }));
     return cb;
   };
@@ -69,6 +71,14 @@ export const useCodebookStore = create<CodebookState>((set) => {
     },
     async mergeKind(groupId, kindId, into) {
       await codebookApi.mergeKind(groupId, kindId, into);
+      return refresh(groupId);
+    },
+    async addCategory(groupId, body) {
+      await codebookApi.addCategory(groupId, body);
+      return refresh(groupId);
+    },
+    async updateCategory(groupId, categoryId, patch) {
+      await codebookApi.updateCategory(groupId, categoryId, patch);
       return refresh(groupId);
     },
   };

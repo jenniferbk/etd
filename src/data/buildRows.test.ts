@@ -117,7 +117,11 @@ describe('buildGroups', () => {
   });
 
   it('builds links, notes, and resolves kinds only with a codebook', () => {
-    const cb: Codebook = { groupId: 1, kinds: [{ id: 'k', label: 'Probe', category: 'Elicit', type: 'question', status: 'active', position: 0 }] };
+    const cb: Codebook = {
+      groupId: 1,
+      kinds: [{ id: 'k', label: 'Probe', category: 'Elicit', categoryId: 'elicit', type: 'question', status: 'active', position: 0 }],
+      categories: [{ id: 'elicit', label: 'Elicit', type: 'question', status: 'active', position: 0 }],
+    };
     const d = doc(
       [arg('d1', 'data', { label: 'Data 1' }), arg('c1', 'claim', { label: 'Claim 1' }), move('m1', 'question', 'c1', { subtype: 'k' })],
       [

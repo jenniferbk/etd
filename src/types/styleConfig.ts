@@ -25,7 +25,16 @@ export interface Subtype {
   style?: SubtypeStyle;
   // Mirrored from the group codebook (Task 4). Absent on older files.
   category?: string;
+  categoryId?: string;
   retired?: boolean;
+}
+
+// A codebook category, mirrored from the group codebook. Absent on older files.
+export interface StyleCategory {
+  id: string;
+  label: string;
+  type: 'question' | 'other';
+  retired?: true;
 }
 
 // Deprecated alias — kept so existing imports keep compiling during the transition.
@@ -35,4 +44,5 @@ export interface StyleConfig {
   argumentTypes: Record<ArgumentType, TypeStyle>;
   supportTypes:  Record<SupportType,  TypeStyle>;
   subtypes:      Record<SupportType, Subtype[]>;
+  categories?:   StyleCategory[];
 }

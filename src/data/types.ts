@@ -4,10 +4,20 @@ import type { ArgumentType, ContributorType } from '../types/elements';
 
 export type KindType = 'question' | 'other';
 
+export interface CodebookCategory {
+  id: string;
+  label: string;
+  type: KindType;
+  status: 'active' | 'retired';
+  position: number;
+}
+
 export interface CodebookKind {
   id: string;
   label: string;
+  /** The category's label (read through the category, so renames reach it). */
   category: string;
+  categoryId: string;
   type: KindType;
   status: 'active' | 'retired';
   mergedInto?: string;
@@ -17,12 +27,22 @@ export interface CodebookKind {
 export interface Codebook {
   groupId: number;
   kinds: CodebookKind[];
+  categories: CodebookCategory[];
 }
 
 export interface ResolvedKind {
   id: string;
   label: string;
   category: string;
+  categoryId: string;
+  type: KindType;
+  retired: boolean;
+  missing: boolean;
+}
+
+export interface ResolvedCategory {
+  id: string;
+  label: string;
   type: KindType;
   retired: boolean;
   missing: boolean;

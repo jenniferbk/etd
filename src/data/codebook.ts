@@ -1,5 +1,5 @@
-import type { Codebook, CodebookKind, KindType, ResolvedKind } from './types';
-import type { StyleConfig, Subtype } from '../types/styleConfig';
+import type { Codebook, CodebookCategory, CodebookKind, KindType, ResolvedCategory, ResolvedKind } from './types';
+import type { StyleCategory, StyleConfig, Subtype } from '../types/styleConfig';
 import type { LiveDoc } from '../live/ops';
 import { jsonEqual } from '../live/ops';
 
@@ -8,7 +8,7 @@ const byId = (cb: Codebook, id: string) => cb.kinds.find((k) => k.id === id);
 /** Follows `mergedInto` to the surviving kind. Unknown ids come back flagged missing. */
 export function resolveKind(cb: Codebook, id: string): ResolvedKind {
   let cur = byId(cb, id);
-  if (!cur) return { id, label: id, category: '', type: 'other', retired: false, missing: true };
+  if (!cur) return { id, label: id, category: '', categoryId: '', type: 'other', retired: false, missing: true };
   const seen = new Set<string>();
   while (cur.mergedInto !== undefined && !seen.has(cur.id)) {
     seen.add(cur.id);
@@ -16,13 +16,46 @@ export function resolveKind(cb: Codebook, id: string): ResolvedKind {
     if (!next) break;
     cur = next;
   }
-  return { id: cur.id, label: cur.label, category: cur.category, type: cur.type, retired: cur.status === 'retired', missing: false };
+  return {
+    id: cur.id, label: cur.label, category: cur.category, categoryId: cur.categoryId, type: cur.type,
+    retired: cur.status === 'retired', missing: false,
+  };
+}
+
+/** Unknown ids come back flagged missing. */
+export function resolveCategory(cb: Codebook, id: string): ResolvedCategory {
+  const c = cb.categories.find((x) => x.id === id);
+  if (!c) return { id, label: id, type: 'other', retired: false, missing: true };
+  return { id: c.id, label: c.label, type: c.type, retired: c.status === 'retired', missing: false };
+}
+
+/** A move's category: its kind's (after merges) when it has a kind the codebook
+ *  knows, so moves follow a kind moved to another category; otherwise the
+ *  category stored on the move; otherwise none. */
+export function resolveMoveCategory(
+  cb: Codebook, move: { subtype?: string; category?: string },
+): ResolvedCategory | undefined {
+  if (move.subtype) {
+    const kind = resolveKind(cb, move.subtype);
+    if (!kind.missing) return resolveCategory(cb, kind.categoryId);
+  }
+  return move.category ? resolveCategory(cb, move.category) : undefined;
 }
 
 export function activeKinds(cb: Codebook, type: KindType): CodebookKind[] {
   return cb.kinds
     .filter((k) => k.type === type && k.status === 'active' && k.mergedInto === undefined)
     .sort((a, b) => a.position - b.position);
+}
+
+export function activeCategories(cb: Codebook, type: KindType): CodebookCategory[] {
+  return cb.categories.filter((c) => c.type === type && c.status === 'active').sort((a, b) => a.position - b.position);
+}
+
+/** Case- and whitespace-insensitive; retired categories are found too. */
+export function findCategoryByLabel(cb: Codebook, label: string, type?: KindType): CodebookCategory | undefined {
+  const want = label.trim().toLowerCase();
+  return cb.categories.find((c) => (type === undefined || c.type === type) && c.label.trim().toLowerCase() === want);
 }
 
 export function findKindByLabel(cb: Codebook, label: string, type?: KindType): CodebookKind | undefined {
@@ -42,7 +75,7 @@ function mirrorList(existing: Subtype[], cb: Codebook, type: KindType): Subtype[
     .sort((a, b) => a.position - b.position)
     .map((k) => {
       const final = resolveKind(cb, k.id);
-      const out: Subtype = { id: k.id, label: final.label, category: final.category };
+      const out: Subtype = { id: k.id, label: final.label, category: final.category, categoryId: final.categoryId };
       const style = styles.get(k.id);
       if (style !== undefined) out.style = style;
       if (k.status === 'retired' || k.mergedInto !== undefined) out.retired = true;
@@ -51,13 +84,29 @@ function mirrorList(existing: Subtype[], cb: Codebook, type: KindType): Subtype[
   return [...mirrored, ...unknown];
 }
 
-/** Rebuilds question/other subtypes from the codebook, keeping entries the
- *  codebook doesn't know yet; `action` is untouched. Returns the same object when nothing changed. */
+function mirrorCategories(cb: Codebook): StyleCategory[] {
+  return [...cb.categories]
+    .sort((a, b) => a.position - b.position)
+    .map((c) => {
+      const out: StyleCategory = { id: c.id, label: c.label, type: c.type };
+      if (c.status === 'retired') out.retired = true;
+      return out;
+    });
+}
+
+/** Rebuilds question/other subtypes and the category list from the codebook,
+ *  keeping subtypes the codebook doesn't know yet; `action` is untouched.
+ *  Returns the same object when nothing changed. */
 export function mirrorIntoStyleConfig(sc: StyleConfig, cb: Codebook): StyleConfig {
   const question = mirrorList(sc.subtypes.question ?? [], cb, 'question');
   const other = mirrorList(sc.subtypes.other ?? [], cb, 'other');
-  if (jsonEqual(question, sc.subtypes.question) && jsonEqual(other, sc.subtypes.other)) return sc;
-  return { ...sc, subtypes: { ...sc.subtypes, question, other } };
+  const categories = mirrorCategories(cb);
+  // A codebook with no categories adds no empty list to a config that never had one.
+  const categoriesSame = jsonEqual(categories, sc.categories) || (categories.length === 0 && sc.categories === undefined);
+  if (jsonEqual(question, sc.subtypes.question) && jsonEqual(other, sc.subtypes.other) && categoriesSame) return sc;
+  const next: StyleConfig = { ...sc, subtypes: { ...sc.subtypes, question, other } };
+  if (!categoriesSame) next.categories = categories;
+  return next;
 }
 
 /** Kinds used by the docs' style configs, deduped by id, most common label wins. */
