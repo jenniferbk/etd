@@ -104,6 +104,75 @@ CREATE TABLE IF NOT EXISTS password_resets (
   expires_at TEXT NOT NULL,
   used_at TEXT
 );
+CREATE TABLE IF NOT EXISTS coding_rounds (
+  id INTEGER PRIMARY KEY,
+  group_id INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  created_by INTEGER NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS round_diagrams (
+  round_id INTEGER NOT NULL,
+  diagram_id INTEGER NOT NULL,
+  added_at TEXT NOT NULL DEFAULT (datetime('now')),
+  removed_at TEXT,
+  unlocked_by INTEGER,
+  unlocked_at TEXT,
+  review_started_at TEXT,
+  review_started_by INTEGER,
+  finalized_at TEXT,
+  finalized_version_id INTEGER,
+  PRIMARY KEY (round_id, diagram_id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS round_diagrams_open ON round_diagrams (diagram_id)
+  WHERE removed_at IS NULL AND finalized_at IS NULL;
+CREATE TABLE IF NOT EXISTS round_coders (
+  round_id INTEGER NOT NULL,
+  user_id INTEGER NOT NULL,
+  added_at TEXT NOT NULL DEFAULT (datetime('now')),
+  removed_at TEXT,
+  PRIMARY KEY (round_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS coder_codes (
+  round_id INTEGER NOT NULL,
+  diagram_id INTEGER NOT NULL,
+  move_id TEXT NOT NULL,
+  user_id INTEGER NOT NULL,
+  support_type TEXT NOT NULL CHECK (support_type IN ('action','question','other')),
+  category TEXT,
+  subtype TEXT,
+  note TEXT NOT NULL DEFAULT '',
+  flagged INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (round_id, diagram_id, move_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS coder_submissions (
+  round_id INTEGER NOT NULL,
+  diagram_id INTEGER NOT NULL,
+  user_id INTEGER NOT NULL,
+  submitted_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (round_id, diagram_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS consensus_codes (
+  round_id INTEGER NOT NULL,
+  diagram_id INTEGER NOT NULL,
+  move_id TEXT NOT NULL,
+  support_type TEXT CHECK (support_type IS NULL OR support_type IN ('action','question','other')),
+  category TEXT,
+  subtype TEXT,
+  updated_by INTEGER NOT NULL,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (round_id, diagram_id, move_id)
+);
+CREATE TABLE IF NOT EXISTS round_log (
+  id INTEGER PRIMARY KEY,
+  round_id INTEGER NOT NULL,
+  diagram_id INTEGER,
+  user_id INTEGER,
+  at TEXT NOT NULL DEFAULT (datetime('now')),
+  action TEXT NOT NULL,
+  detail_json TEXT
+);
 `;
 
 export function openDb(path: string): Db {
