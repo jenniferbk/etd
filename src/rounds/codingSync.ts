@@ -7,11 +7,17 @@
 //     the canvas, and retries every 10 s and on the next change;
 //   - a 409 (review has started) or 403 is terminal: no more retries, and the
 //     round context is reloaded, which switches the diagram out of coding;
+//   - a 401 (signed out, session expired) stops retries too and says "Not
+//     saved — sign in again"; signing in (or coming back to the tab) resumes;
+//   - a tab that has the master open when the diagram becomes this user's to
+//     code (a round started, they were added as a coder, a reconnect) reopens
+//     it as the coding copy;
 //   - a light poll (every 15 s and on window focus) notices review starting
 //     and unlock-to-fix edits to the master;
 //   - anything in the store that isn't a code is put back to the loaded base,
 //     a backstop for the read-only UI.
 import { create } from 'zustand';
+import { useAuthStore } from '../api/authStore';
 import { api, ApiError, getServerUrl, getToken } from '../api/client';
 import { friendlyError } from '../api/friendlyError';
 import { putMyCode, type LayerCode } from '../api/rounds';
@@ -33,7 +39,9 @@ const DEBOUNCE_MS = 800;
 const RETRY_MS = 10_000;
 const POLL_MS = 15_000;
 
-export type CodingSaveState = 'saved' | 'saving' | 'error';
+/** `error`: retrying; `signedOut`: a 401 stopped saving until the user signs
+ *  in again; `stopped`: saving ended for good (review started, no longer a coder). */
+export type CodingSaveState = 'saved' | 'saving' | 'error' | 'signedOut' | 'stopped';
 
 interface CodingState {
   /** The round and diagram being coded; null when no coding copy is open. */
@@ -66,8 +74,9 @@ let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let inflight: { gen: number; promise: Promise<void> } | null = null;
 let rerun = false;
-/** A 409/403 ended saving for this copy. */
+/** A 401/403/409 ended saving for this copy; `terminalStatus` says which. */
 let terminal = false;
+let terminalStatus: number | null = null;
 /** The sync itself is writing the diagram store. */
 let applying = false;
 /** Leaving coding (review started, the round changed) is under way. */
@@ -90,6 +99,7 @@ function reset(): void {
   inflight = null;
   rerun = false;
   terminal = false;
+  terminalStatus = null;
   switching = false;
   revertQueued = false;
 }
@@ -243,9 +253,11 @@ async function sendPending(gen: number): Promise<void> {
 /** Saving can't continue (review started, no longer a coder, signed out). */
 function onTerminal(err: unknown): void {
   terminal = true;
+  terminalStatus = err instanceof ApiError ? err.status : null;
   clearTimers();
-  useCodingStore.setState({ saveState: 'error' });
-  if (!switching && !(err instanceof ApiError && err.status === 401)) {
+  const signedOut = terminalStatus === 401;
+  useCodingStore.setState({ saveState: signedOut ? 'signedOut' : 'stopped' });
+  if (!switching && !signedOut) {
     useToastStore.getState().addToast('error', friendlyError(err));
   }
   const { diagramId } = useCodingStore.getState();
@@ -256,6 +268,18 @@ function onTerminal(err: unknown): void {
   }
   // The new context switches the diagram to review or the master (below).
   void useRoundStore.getState().loadContext(diagramId).catch(() => undefined);
+}
+
+/** After a 401: the user may have signed in again (here or in another tab),
+ *  so try once more; another 401 stops again. */
+function resumeAfterSignIn(): void {
+  if (!active() || !terminal || terminalStatus !== 401 || getToken() === null) return;
+  terminal = false;
+  terminalStatus = null;
+  useCodingStore.setState({ saveState: pending().length > 0 ? 'saving' : 'saved' });
+  const gen = generation;
+  if (!pollTimer) pollTimer = setInterval(() => void poll(gen), POLL_MS);
+  void run();
 }
 
 /** Send every pending write now; resolves when done (saved or not). */
@@ -270,14 +294,19 @@ export async function flushCoding(): Promise<void> {
 }
 
 /** Before the canvas leaves the coding copy: flush, and if some codes still
- *  couldn't be saved, ask. Resolves false when the user chose to stay. */
+ *  couldn't be saved, ask. Resolves false when the user chose to stay. Only
+ *  a 409 (review has started: the codes are frozen, the server will never
+ *  take them) leaves without asking; a 401 or 403 still asks. */
 export async function settleCoding(): Promise<boolean> {
   if (!active()) return true;
   await flushCoding();
-  if (terminal || !hasUnsavedCodes()) return true;
+  if (!hasUnsavedCodes() || (terminal && terminalStatus === 409)) return true;
+  const signedOut = terminal && terminalStatus === 401;
   return confirmAsync({
     title: 'Codes not saved',
-    message: "Some of your codes couldn't be saved to the server yet. Leave anyway? Codes that weren't saved will be lost.",
+    message: signedOut
+      ? "You're signed out, so some of your codes couldn't be saved. Leave anyway? Codes that weren't saved will be lost. To keep them, stay and sign in again."
+      : "Some of your codes couldn't be saved to the server yet. Leave anyway? Codes that weren't saved will be lost.",
     confirmLabel: 'Leave anyway',
     cancelLabel: 'Stay',
     variant: 'destructive',
@@ -304,6 +333,40 @@ function switchOut(context: ReturnType<typeof getOpenRoundContext>): void {
     void flushCoding().then(() => useCodingStore.getState().stop()).finally(done);
   }
 }
+
+// ---- entering coding from an open master ---------------------------------------
+
+let ensuring = false;
+
+/** The diagram on the canvas is now this user's to code (a round started or
+ *  they were added as a coder while it was open on the master, or a reconnect
+ *  reloaded a stale context), but no coding copy is loaded: the canvas still
+ *  holds the master's codes. Reopen it through openLibraryDiagram, the one
+ *  way in. If that fails, fall back to View master (locked, nothing to lose)
+ *  rather than leave the master under a coding banner. */
+function ensureCodingCopy(): void {
+  if (ensuring || isOpeningDiagram()) return;
+  const cloud = useCloudStore.getState();
+  const id = cloud.diagramId;
+  if (id === null || cloud.view !== 'canvas' || cloud.preview !== null) return;
+  if (useCodingStore.getState().diagramId === id) return;
+  const r = useRoundStore.getState();
+  if (r.diagramId !== id || modeFor(r.context, r.viewMaster, r.viewReviewRoundId) !== 'coding') return;
+  ensuring = true;
+  void openLibraryDiagram(id)
+    .then((ok) => {
+      if (ok) return;
+      const now = useRoundStore.getState();
+      const c = useCloudStore.getState();
+      if (c.diagramId === id && useCodingStore.getState().diagramId !== id && now.diagramId === id &&
+          modeFor(now.context, now.viewMaster, now.viewReviewRoundId) === 'coding') {
+        now.setViewMaster(true);
+      }
+    })
+    .finally(() => { ensuring = false; });
+}
+
+const queueEnsure = () => queueMicrotask(ensureCodingCopy);
 
 async function poll(gen: number): Promise<void> {
   const { diagramId } = useCodingStore.getState();
@@ -391,7 +454,11 @@ function attachWindow(gen: number): void {
     e.returnValue = '';
   };
   const onPageHide = () => sendWithKeepalive();
-  const onFocus = () => void poll(gen);
+  const onFocus = () => {
+    // Signed in again in another tab: try saving again.
+    resumeAfterSignIn();
+    void poll(gen);
+  };
   window.addEventListener('beforeunload', onBeforeUnload);
   window.addEventListener('pagehide', onPageHide);
   window.addEventListener('focus', onFocus);
@@ -427,12 +494,15 @@ export function startCodingSync(): () => void {
       if (s.meta !== prev.meta && s.diagramId !== null && s.diagramId === prev.diagramId) noteChange();
     }),
     useRoundStore.subscribe((s, prev) => {
+      if (s.context !== prev.context || s.diagramId !== prev.diagramId || s.viewMaster !== prev.viewMaster ||
+          s.viewReviewRoundId !== prev.viewReviewRoundId) queueEnsure();
       const { diagramId } = useCodingStore.getState();
       if (s.context === prev.context || diagramId === null || s.diagramId !== diagramId) return;
       if (useCloudStore.getState().diagramId !== diagramId || isOpeningDiagram()) return;
       if (modeFor(s.context, s.viewMaster, s.viewReviewRoundId) !== 'coding') switchOut(s.context);
     }),
     useCloudStore.subscribe((s, prev) => {
+      if (s.diagramId !== prev.diagramId || s.view !== prev.view || s.preview !== prev.preview) queueEnsure();
       const { diagramId } = useCodingStore.getState();
       if (diagramId === null || (s.diagramId === prev.diagramId && s.view === prev.view)) return;
       // Leaving the canvas: send what's pending. The canvas moved on to
@@ -443,6 +513,9 @@ export function startCodingSync(): () => void {
           useCodingStore.getState().stop();
         }
       });
+    }),
+    useAuthStore.subscribe((s, prev) => {
+      if (s.user !== null && s.user !== prev.user) resumeAfterSignIn();
     }),
   ];
   return () => unsubs.forEach((u) => u());

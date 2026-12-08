@@ -299,6 +299,31 @@ describe('review', () => {
     expect((await reopen(undefined, d2)).status).toBe(409);
   });
 
+  it('reopen refuses a diagram trashed after finalize (400) and leaves it finalized', async () => {
+    const { app, a, d1, startReview, finalize, reopen, review } = await setup();
+    expect((await startReview()).status).toBe(204);
+    expect((await finalize([])).status).toBe(200);
+    expect((await request(app).delete(`/api/diagrams/${d1}`).set(a)).status).toBe(204);
+    const r = await reopen();
+    expect(r.status).toBe(400);
+    expect(r.body).toEqual({ error: 'diagram is in the trash', diagramId: d1 });
+    expect((await review()).body.state).toBe('finalized');
+  });
+
+  it('reopen refuses a diagram whose Status left vetted after finalize (400) and leaves it finalized', async () => {
+    const { d1, startReview, finalize, reopen, review, ops } = await setup();
+    expect((await startReview()).status).toBe(204);
+    expect((await finalize([])).status).toBe(200);
+    expect((await ops(d1, [{ t: 'set', k: 'episode', value: { status: 'not vetted' } }])).status).toBe(200);
+    const r = await reopen();
+    expect(r.status).toBe(400);
+    expect(r.body).toEqual({ error: 'diagram is not vetted', diagramId: d1 });
+    expect((await review()).body.state).toBe('finalized');
+    // Setting Status back to vetted makes it reopenable.
+    expect((await ops(d1, [{ t: 'set', k: 'episode', value: { status: 'vetted' } }])).status).toBe(200);
+    expect((await reopen()).status).toBe(204);
+  });
+
   it('export includes only review/finalized diagrams; a coding-state or removed diagram\'s codes are never exported; a move deleted during unlock-to-fix appears in orphanCodes', async () => {
     const { app, a, A, B, other, outsider, rid, d1, d2, putCode, startReview, exportRound, unlock, relock, ops } =
       await setup();

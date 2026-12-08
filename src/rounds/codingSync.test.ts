@@ -31,15 +31,17 @@ vi.mock('../components/Workspace/openLibraryDiagram', () => ({
   isOpeningDiagram: () => false,
 }));
 
-import { ApiError } from '../api/client';
+import { useAuthStore } from '../api/authStore';
+import { ApiError, setToken } from '../api/client';
 import type { LayerCode, RoundContext } from '../api/rounds';
 import type { DiagramElement } from '../types';
 import { useCloudStore } from '../store/cloudStore';
 import { useDiagramStore } from '../store';
+import { useConfirmStore } from '../store/confirmStore';
 import { useRoundStore } from '../store/roundStore';
 import { useToastStore } from '../store/toastStore';
 import { overlayCodes } from './coding';
-import { flushCoding, startCodingSync, useCodingStore } from './codingSync';
+import { flushCoding, hasUnsavedCodes, isCodingCanvas, settleCoding, startCodingSync, useCodingStore } from './codingSync';
 
 const ROUND = 3;
 const DIAGRAM = 9;
@@ -167,10 +169,124 @@ describe('coding sync', () => {
     expect(m2.supportType).toBe('question');
   });
 
+  it('a 401 says "sign in again", stops retrying, and leaving still asks about the unsaved codes', async () => {
+    api.putMyCode.mockRejectedValue(new ApiError(401, 'unauthorized'));
+    api.getRoundContext.mockRejectedValue(new ApiError(401, 'unauthorized'));
+    code('m1', 'question', 'q1');
+    await vi.advanceTimersByTimeAsync(800);
+    expect(useCodingStore.getState().saveState).toBe('signedOut');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(api.putMyCode).toHaveBeenCalledTimes(1);
+    expect(hasUnsavedCodes()).toBe(true);
+
+    const leaving = settleCoding();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(useConfirmStore.getState().request?.title).toBe('Codes not saved');
+    useConfirmStore.getState().resolve(false);
+    expect(await leaving).toBe(false);
+  });
+
+  it('after a 401, signing in again resumes saving', async () => {
+    api.putMyCode.mockRejectedValueOnce(new ApiError(401, 'unauthorized'));
+    api.getRoundContext.mockRejectedValue(new ApiError(401, 'unauthorized'));
+    code('m1', 'question', 'q1');
+    await vi.advanceTimersByTimeAsync(800);
+    expect(useCodingStore.getState().saveState).toBe('signedOut');
+    setToken('fresh-token');
+    useAuthStore.setState({ user: { id: 1, email: 'coder@example.invalid', displayName: 'Coder' } as never });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent().map((c) => c.moveId)).toEqual(['m1', 'm1']);
+    expect(useCodingStore.getState().saveState).toBe('saved');
+    useAuthStore.setState({ user: null });
+    setToken(null);
+  });
+
+  it('after a 409 (review has started) leaving does not ask: the codes are frozen', async () => {
+    api.putMyCode.mockRejectedValue(new ApiError(409, 'review has started'));
+    api.getRoundContext.mockResolvedValue(context('coding'));
+    code('m1', 'question', 'q1');
+    await vi.advanceTimersByTimeAsync(800);
+    expect(useCodingStore.getState().saveState).toBe('stopped');
+    expect(await settleCoding()).toBe(true);
+    expect(useConfirmStore.getState().request).toBeNull();
+  });
+
   it('the poll notices that review started: a toast, then the diagram reopens in review', async () => {
     api.getRoundContext.mockResolvedValue(context('review'));
     await vi.advanceTimersByTimeAsync(15_000);
     expect(useToastStore.getState().toasts.map((t) => t.message)).toContain('Review has started for Episode 4.');
     expect(reopen).toHaveBeenCalledWith(DIAGRAM);
+  });
+});
+
+// Critical: a tab that has the master open when the diagram becomes this
+// user's to code (a round started, they were added as a coder, a reconnect's
+// hello reloaded the context) must reopen it as the coding copy, never leave
+// the master's codes under the coding banner.
+describe('entering coding from an open master', () => {
+  let stopSync: () => void;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    api.putMyCode.mockReset().mockResolvedValue(undefined);
+    api.getRoundContext.mockReset().mockResolvedValue(context('coding'));
+    reopen.mockReset().mockResolvedValue(true);
+    useToastStore.getState().clearAll();
+    // The master, with its own codes, open and in no round.
+    const master = { ...move('m1'), supportType: 'question', category: 'master-cat' };
+    useDiagramStore.getState().loadDiagram([master, move('m2')] as unknown as DiagramElement[], [], 'Episode 4', null, undefined, []);
+    useCloudStore.getState().setCloudTarget(DIAGRAM, 1, 5);
+    useCloudStore.getState().setView('canvas');
+    useRoundStore.setState({ context: { current: null, lastFinalized: null, currentVersionId: 5 }, diagramId: DIAGRAM, viewMaster: false, viewReviewRoundId: null });
+    stopSync = startCodingSync();
+  });
+
+  afterEach(() => {
+    stopSync();
+    useCodingStore.getState().stop();
+    useCloudStore.getState().clearCloudTarget();
+    vi.useRealTimers();
+  });
+
+  it('a round context that turns coding (a round event or a hello) reopens the diagram as the coding copy', async () => {
+    await useRoundStore.getState().loadContext(DIAGRAM);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(isCodingCanvas()).toBe(true);
+    expect(reopen).toHaveBeenCalledTimes(1);
+    expect(reopen).toHaveBeenCalledWith(DIAGRAM);
+  });
+
+  it('nothing reopens for a non-coder, or while off the canvas until the user comes back', async () => {
+    api.getRoundContext.mockResolvedValue({ ...context('coding'), current: { ...context('coding').current!, isCoder: false } });
+    await useRoundStore.getState().loadContext(DIAGRAM);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reopen).not.toHaveBeenCalled();
+
+    useCloudStore.getState().setView('data');
+    api.getRoundContext.mockResolvedValue(context('coding'));
+    await useRoundStore.getState().loadContext(DIAGRAM);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reopen).not.toHaveBeenCalled();
+    useCloudStore.getState().setView('canvas');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reopen).toHaveBeenCalledWith(DIAGRAM);
+  });
+
+  it('a reopen that fails falls back to View master instead of the master under a coding banner', async () => {
+    reopen.mockResolvedValue(false);
+    await useRoundStore.getState().loadContext(DIAGRAM);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reopen).toHaveBeenCalledTimes(1);
+    expect(useRoundStore.getState().viewMaster).toBe(true);
+    expect(isCodingCanvas()).toBe(false);
+  });
+
+  it('no codes are written to the layer from the master while no coding copy is loaded', async () => {
+    reopen.mockResolvedValue(true);
+    await useRoundStore.getState().loadContext(DIAGRAM);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(useCodingStore.getState().diagramId).toBeNull();
+    await flushCoding();
+    expect(api.putMyCode).not.toHaveBeenCalled();
   });
 });

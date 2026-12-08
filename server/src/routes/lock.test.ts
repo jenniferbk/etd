@@ -349,6 +349,27 @@ describe('the coding lock', () => {
     expect(await s.next('round')).toEqual({});
   });
 
+  it('adding and removing a coder send a round event to open tabs on the round\'s open diagrams', async () => {
+    const { app, a, open, d1, rid } = await setup();
+    const s = open(d1, 'client-open-0005');
+    await s.next('hello');
+    expect(s.count('round')).toBe(0);
+    const inv = await request(app).post('/api/invites').set(a).send({ groupId: 1 });
+    const reg = await request(app).post('/api/auth/register').send({
+      inviteToken: inv.body.token, email: 'm2@uga.edu', password: 'longenough', displayName: 'Member Two',
+      acceptedPolicy: true,
+    });
+    const m2 = reg.body.user.id as number;
+    expect((await request(app).post(`/api/rounds/${rid}/coders`).set(a).send({ userId: m2 })).status).toBe(204);
+    expect(await s.next('round')).toEqual({});
+    expect((await request(app).delete(`/api/rounds/${rid}/coders/${m2}`).set(a)).status).toBe(204);
+    expect(await s.next('round')).toEqual({});
+    // A refused change sends nothing.
+    expect((await request(app).delete(`/api/rounds/${rid}/coders/${m2}`).set(a)).status).toBe(409);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(s.count('round')).toBe(0);
+  });
+
   it('removing a diagram from its round sends a round event', async () => {
     const { app, a, open, ops, d1, rid } = await setup();
     const s = open(d1, 'client-open-0003');

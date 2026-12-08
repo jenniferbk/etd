@@ -163,6 +163,15 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
     }
   }
 
+  /** Tells open tabs on every open diagram of the round that its context
+   *  changed (a coder was added or removed, so isCoder may have flipped). */
+  function notifyOpenDiagrams(roundId: number): void {
+    const rows = db
+      .prepare('SELECT diagram_id FROM round_diagrams WHERE round_id = ? AND removed_at IS NULL AND finalized_at IS NULL')
+      .all(roundId) as { diagram_id: number }[];
+    for (const r of rows) live.notify(r.diagram_id, 'round', {});
+  }
+
   function assertCoderEligible(groupId: number, userId: number): void {
     if (getRole(db, userId, groupId) === null) {
       throw new RoundError(400, { error: 'coder is not a member of this group', userId });
@@ -410,7 +419,9 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
       }
       writeRoundLog(db, round.id, null, req.user!.id, 'addCoder', { userId, readded: existing !== undefined });
     });
-    if (ok) res.status(204).end();
+    if (!ok) return;
+    notifyOpenDiagrams(round.id);
+    res.status(204).end();
   });
 
   router.delete('/rounds/:rid/coders/:uid', (req, res) => {
@@ -434,7 +445,9 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
         .run(round.id, userId);
       writeRoundLog(db, round.id, null, req.user!.id, 'removeCoder', { userId });
     });
-    if (ok) res.status(204).end();
+    if (!ok) return;
+    notifyOpenDiagrams(round.id);
+    res.status(204).end();
   });
 
   router.get('/diagrams/:id/round', (req, res) => {
@@ -893,8 +906,14 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
       if (diagramState(rd) !== 'finalized') {
         throw new RoundError(409, { error: 'diagram is not finalized', diagramId });
       }
-      if (!db.prepare('SELECT 1 FROM diagrams WHERE id = ?').get(diagramId)) {
-        throw new RoundError(404, { error: 'diagram not found', diagramId });
+      const d = db.prepare('SELECT deleted_at FROM diagrams WHERE id = ?').get(diagramId) as
+        | { deleted_at: string | null } | undefined;
+      if (!d) throw new RoundError(404, { error: 'diagram not found', diagramId });
+      // An open round never holds a trashed or un-vetted diagram (the master
+      // is unlocked after finalize, so either can have changed since).
+      if (d.deleted_at !== null) throw new RoundError(400, { error: 'diagram is in the trash', diagramId });
+      if (!isVetted(currentSnapshot(db, live, diagramId))) {
+        throw new RoundError(400, { error: 'diagram is not vetted', diagramId });
       }
       const open = openRoundFor(db, diagramId);
       if (open) {

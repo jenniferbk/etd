@@ -51,19 +51,6 @@ export function RoundBanner() {
     return current ? <CodingBar current={current} diagramId={diagramId} title={title} /> : null;
   }
 
-  if (mode === 'review') {
-    // The open review, unless a finalized one was opened from the round page.
-    const open = current?.state === 'review' && (viewReviewRoundId === null || viewReviewRoundId === current.roundId)
-      ? current
-      : null;
-    const finalized = context?.lastFinalized;
-    const roundName = open?.roundName
-      ?? (finalized && finalized.roundId === viewReviewRoundId ? finalized.roundName : null);
-    return <ReviewBar roundName={roundName} open={open} diagramId={diagramId} title={title} />;
-  }
-
-  if (!current) return null;
-
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
     try {
@@ -77,6 +64,48 @@ export function RoundBanner() {
       setBusy(false);
     }
   };
+
+  const handleUnlock = async (roundId: number) => {
+    const ok = await confirmAsync({
+      title: 'Unlock to fix',
+      message: `Unlock ${title} so anyone can fix it? Coders keep their codes.`,
+      confirmLabel: 'Unlock',
+    });
+    if (ok) await run(() => unlockDiagram(roundId, diagramId));
+  };
+
+  // Spec §3.4: the lock, and who unlocked it, show in the open review too.
+  const lockControls = (open: NonNullable<RoundContext['current']>) => (open.locked ? (
+    <button onClick={() => void handleUnlock(open.roundId)} disabled={busy} className={buttonClass} style={secondaryStyle}>
+      Unlock to fix
+    </button>
+  ) : (
+    <button
+      onClick={() => void run(() => relockDiagram(open.roundId, diagramId))}
+      disabled={busy}
+      className={buttonClass}
+      style={secondaryStyle}
+    >
+      Relock
+    </button>
+  ));
+
+  if (mode === 'review') {
+    // The open review, unless a finalized one was opened from the round page.
+    const open = current?.state === 'review' && (viewReviewRoundId === null || viewReviewRoundId === current.roundId)
+      ? current
+      : null;
+    const finalized = context?.lastFinalized;
+    const roundName = open?.roundName
+      ?? (finalized && finalized.roundId === viewReviewRoundId ? finalized.roundName : null);
+    return (
+      <ReviewBar roundName={roundName} open={open} diagramId={diagramId} title={title}>
+        {open && lockControls(open)}
+      </ReviewBar>
+    );
+  }
+
+  if (!current) return null;
 
   // Task 6's confirmation: names whoever hasn't submitted. Once started, the
   // reloaded context opens the diagram in review mode.
@@ -102,15 +131,6 @@ export function RoundBanner() {
     </button>
   );
 
-  const handleUnlock = async () => {
-    const ok = await confirmAsync({
-      title: 'Unlock to fix',
-      message: `Unlock ${title} so anyone can fix it? Coders keep their codes.`,
-      confirmLabel: 'Unlock',
-    });
-    if (ok) await run(() => unlockDiagram(current.roundId, diagramId));
-  };
-
   // Reopened, not just switched: the coding copy is a different document.
   const backToCoding = current.isCoder && current.state === 'coding' && viewMaster && (
     <button
@@ -129,9 +149,7 @@ export function RoundBanner() {
         icon={<Lock size={16} style={{ color: theme.colors.warning, flexShrink: 0 }} aria-hidden />}
         message={`Locked for coding in "${current.roundName}".`}
       >
-        <button onClick={() => void handleUnlock()} disabled={busy} className={buttonClass} style={secondaryStyle}>
-          Unlock to fix
-        </button>
+        {lockControls(current)}
         {startReviewButton}
         {backToCoding}
       </Bar>
@@ -141,22 +159,20 @@ export function RoundBanner() {
   return (
     <Bar
       icon={<LockOpen size={16} style={{ color: theme.colors.warning, flexShrink: 0 }} aria-hidden />}
-      message={current.unlockedBy
-        ? `Unlocked to fix by ${current.unlockedBy}. Coders keep their codes.`
-        : 'Unlocked to fix. Coders keep their codes.'}
+      message={unlockedText(current)}
     >
-      <button
-        onClick={() => void run(() => relockDiagram(current.roundId, diagramId))}
-        disabled={busy}
-        className={buttonClass}
-        style={secondaryStyle}
-      >
-        Relock
-      </button>
+      {lockControls(current)}
       {startReviewButton}
       {backToCoding}
     </Bar>
   );
+}
+
+/** The banner text while a diagram in an open round is unlocked to fix. */
+function unlockedText(current: NonNullable<RoundContext['current']>): string {
+  return current.unlockedBy
+    ? `Unlocked to fix by ${current.unlockedBy}. Coders keep their codes.`
+    : 'Unlocked to fix. Coders keep their codes.';
 }
 
 /** Each move's final code, from a freshly fetched review (another tab may
@@ -173,12 +189,14 @@ async function freshFinalCodes(roundId: number, diagramId: number): Promise<{ co
 /** The review's banner: the summary; on the diagram Prev / Next, which pan
  *  to each disagreement in reading order (the table has its own); and, in
  *  the open review only, Finalize. */
-function ReviewBar({ roundName, open, diagramId, title }: {
+function ReviewBar({ roundName, open, diagramId, title, children }: {
   roundName: string | null;
   /** The diagram's open review; null for a finalized review (read-only). */
   open: NonNullable<RoundContext['current']> | null;
   diagramId: number;
   title: string;
+  /** Unlock to fix / Relock for the open review. */
+  children?: ReactNode;
 }) {
   const review = useCanvasReview();
   const onDiagram = useCloudStore((s) => s.canvasMode) === 'diagram';
@@ -238,6 +256,7 @@ function ReviewBar({ roundName, open, diagramId, title }: {
     parts.push(`${summary.agree} agree · ${summary.disagree} disagree · ${summary.settled} of ${summary.disagree} settled`);
     if (review?.finalized) parts.push('Finalized (read-only).');
   }
+  if (open && !open.locked) parts.push(unlockedText(open));
 
   return (
     <Bar
@@ -271,6 +290,7 @@ function ReviewBar({ roundName, open, diagramId, title }: {
           {exporting ? 'Exporting…' : 'Export review (.xlsx)'}
         </button>
       )}
+      {children}
       {open && (
         <button onClick={() => void handleFinalize()} disabled={busy} className={buttonClass} style={secondaryStyle}>
           Finalize
@@ -284,6 +304,8 @@ const SAVE_TEXT: Record<CodingSaveState, string> = {
   saved: 'Saved',
   saving: 'Saving…',
   error: 'Couldn’t save — retrying',
+  signedOut: 'Not saved — sign in again',
+  stopped: 'Not saved',
 };
 
 /** The coding copy's banner: whose codes these are, the save indicator,
@@ -294,6 +316,10 @@ function CodingBar({ current, diagramId, title }: {
   title: string;
 }) {
   const saveState = useCodingStore((s) => s.saveState);
+  // The coding copy is loaded only once the coding store follows this
+  // diagram. Until then (the master was open when this diagram became the
+  // user's to code, and it is being reopened) there is nothing to save or submit.
+  const loaded = useCodingStore((s) => s.diagramId) === diagramId;
   const groupId = useCloudStore((s) => s.groupId);
   const [busy, setBusy] = useState(false);
 
@@ -358,16 +384,16 @@ function CodingBar({ current, diagramId, title }: {
     >
       <span
         className="text-xs flex-shrink-0"
-        style={{ color: saveState === 'error' ? theme.colors.error : theme.sidebar.textSecondary }}
+        style={{ color: loaded && saveState !== 'saved' && saveState !== 'saving' ? theme.colors.error : theme.sidebar.textSecondary }}
       >
-        {SAVE_TEXT[saveState]}
+        {loaded ? SAVE_TEXT[saveState] : 'Loading your coding copy…'}
       </span>
       {current.submitted ? (
-        <button onClick={() => void handleTakeBack()} disabled={busy} className={buttonClass} style={secondaryStyle}>
+        <button onClick={() => void handleTakeBack()} disabled={busy || !loaded} className={buttonClass} style={secondaryStyle}>
           Take back
         </button>
       ) : (
-        <button onClick={() => void handleSubmit()} disabled={busy} className={buttonClass} style={secondaryStyle}>
+        <button onClick={() => void handleSubmit()} disabled={busy || !loaded} className={buttonClass} style={secondaryStyle}>
           Submit
         </button>
       )}

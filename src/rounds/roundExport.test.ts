@@ -214,11 +214,18 @@ describe('buildRoundWorkbook', () => {
     expect(rows.map((r) => r['Move content'])).toEqual(['Say more']);
   });
 
-  it('a coder removed for only some diagrams is not marked removed in the header', async () => {
+  it('a coder removed for only some diagrams is not marked removed in the header; their rows there are', async () => {
     const data = exportData();
     data.diagrams[1].review.coders = coders.map((c) => (c.userId === 3 ? { ...c, removed: false } : c));
     const ws = sheetOf(await buildRoundWorkbook(data, CB));
     expect((ws.getRow(1).values as unknown[]).slice(1)).toContain('Cy: Code');
+    const rows = sheetRows(ws);
+    const removedThere = rows.filter((r) => r.Episode === data.diagrams[0].title).map((r) => r['Cy: Submitted']);
+    const activeThere = rows.filter((r) => r.Episode === data.diagrams[1].title).map((r) => r['Cy: Submitted']);
+    expect(removedThere.length).toBeGreaterThan(0);
+    expect(removedThere.every((v) => v === 'yes (removed from round)')).toBe(true);
+    expect(activeThere.length).toBeGreaterThan(0);
+    expect(activeThere.every((v) => v === 'yes')).toBe(true);
   });
 
   it('a coder not in one diagram has blank cells there', async () => {

@@ -81,7 +81,9 @@ function discussionNotesByMove(notes: AnalyticNote[]): Map<string, string[]> {
 type Cell = string;
 
 /** The four cells of each coder for one move: code, flag, note, submitted.
- *  Blank for a coder who isn't part of this diagram's review. */
+ *  Blank for a coder who isn't part of this diagram's review. A coder removed
+ *  from this diagram's review but not marked removed in the header (they still
+ *  code other exported diagrams) has their Submitted cell marked (spec §3.9). */
 function coderCells(
   coders: ExportCoder[],
   d: ExportDiagram,
@@ -99,7 +101,7 @@ function coderCells(
       row ? codeLabel(resolveCode(cb, row), vocab) : '',
       row?.flagged ? 'yes' : '',
       row?.note ?? '',
-      here.submitted ? 'yes' : 'no',
+      (here.submitted ? 'yes' : 'no') + (here.removed && !c.removed ? REMOVED_SUFFIX : ''),
     ];
   });
 }
