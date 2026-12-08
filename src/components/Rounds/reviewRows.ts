@@ -6,7 +6,7 @@ import type { RoundContext } from '../../api/rounds';
 import { parseTimeSeconds } from '../../data/buildRows';
 import type { ComponentGroup, MoveCell } from '../../data/types';
 import type { Vocabulary } from '../../data/vocabulary';
-import type { Resolved, ReviewMove } from '../../rounds/agreement';
+import type { MoveAgreement, Resolved, ReviewMove } from '../../rounds/agreement';
 
 export interface ReviewRow {
   move: ReviewMove;
@@ -76,3 +76,33 @@ export function reviewRoundId(ctx: RoundContext | null, viewReviewRoundId: numbe
   if (viewReviewRoundId !== null) return viewReviewRoundId;
   return ctx?.current?.state === 'review' ? ctx.current.roundId : null;
 }
+
+/** The canvas's Prev / Next stops: disagreed moves in reading order (top to
+ *  bottom by their top edge, then left to right). Moves not on the canvas are left out. */
+export function disagreementOrder(
+  moves: ReviewMove[],
+  elements: readonly { id: string; position: { x: number; y: number } }[],
+): string[] {
+  const byId = new Map(elements.map((e) => [e.id, e]));
+  return moves
+    .filter((m) => m.agreement.status === 'disagreed' && byId.has(m.moveId))
+    .map((m) => byId.get(m.moveId)!)
+    .sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x)
+    .map((e) => e.id);
+}
+
+/** The next (1) or previous (-1) stop after `currentId`, wrapping around; from
+ *  anywhere else, the first (Next) or last (Prev). Null when there are none. */
+export function stepDisagreement(order: string[], currentId: string | null, dir: 1 | -1): string | null {
+  if (order.length === 0) return null;
+  const at = currentId === null ? -1 : order.indexOf(currentId);
+  if (at < 0) return dir === 1 ? order[0] : order[order.length - 1];
+  return order[(at + dir + order.length) % order.length];
+}
+
+/** The canvas's ring color by agreement (spec §3.6): agreed, disagreed, nobody coded. */
+export const RING_COLOR: Record<MoveAgreement['status'], string> = {
+  agreed: '#2e7d32',
+  disagreed: '#e07a1f',
+  none: '#9e9e9e',
+};

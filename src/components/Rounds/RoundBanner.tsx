@@ -1,7 +1,11 @@
-import { useState, type ReactNode } from 'react';
-import { Lock, LockOpen, PencilLine, Users } from 'lucide-react';
+import { useMemo, useState, type ReactNode } from 'react';
+import { ChevronLeft, ChevronRight, Lock, LockOpen, PencilLine, Users } from 'lucide-react';
 import { friendlyError } from '../../api/friendlyError';
-import { relockDiagram, submitDiagram, unlockDiagram, unsubmitDiagram, type RoundContext } from '../../api/rounds';
+import {
+  listRounds, relockDiagram, startReview, submitDiagram, unlockDiagram, unsubmitDiagram, type RoundContext,
+} from '../../api/rounds';
+import { focusElement } from '../../data/focusElement';
+import { reviewSummary } from '../../rounds/agreement';
 import { uncodedList, uncodedMoves } from '../../rounds/coding';
 import { flushCoding, hasUnsavedCodes, useCodingStore, type CodingSaveState } from '../../rounds/codingSync';
 import { useCloudStore } from '../../store/cloudStore';
@@ -11,7 +15,9 @@ import { useDiagramMode, useOpenRoundContext, useRoundStore } from '../../store/
 import { useToastStore } from '../../store/toastStore';
 import { theme } from '../../utils/theme';
 import { openLibraryDiagram } from '../Workspace/openLibraryDiagram';
-import { uncodedSubmitMessage } from './roundLabels';
+import { disagreementOrder, stepDisagreement } from './reviewRows';
+import { startReviewMessage, uncodedSubmitMessage, unsubmittedNames } from './roundLabels';
+import { useCanvasReview } from './useCanvasReview';
 
 const buttonClass =
   'px-3 py-1.5 text-sm font-medium rounded-lg transition-colors flex-shrink-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-50 disabled:cursor-not-allowed';
@@ -44,12 +50,7 @@ export function RoundBanner() {
     const finalized = context?.lastFinalized;
     const roundName = current?.roundName
       ?? (finalized && finalized.roundId === viewReviewRoundId ? finalized.roundName : null);
-    return (
-      <Bar
-        icon={<Users size={16} style={{ color: theme.sidebar.accent, flexShrink: 0 }} aria-hidden />}
-        message={roundName ? `Review for "${roundName}".` : 'Review.'}
-      />
-    );
+    return <ReviewBar roundName={roundName} />;
   }
 
   if (!current) return null;
@@ -67,6 +68,30 @@ export function RoundBanner() {
       setBusy(false);
     }
   };
+
+  // Task 6's confirmation: names whoever hasn't submitted. Once started, the
+  // reloaded context opens the diagram in review mode.
+  const handleStartReview = async () => {
+    const gid = useCloudStore.getState().groupId;
+    let message: string;
+    try {
+      const round = gid === null ? undefined : (await listRounds(gid)).find((r) => r.id === current.roundId);
+      const d = round?.diagrams.find((x) => x.diagramId === diagramId);
+      if (!round || !d) throw new Error('This round could not be found. Reload and try again.');
+      message = startReviewMessage(title, unsubmittedNames(d, round));
+    } catch (err) {
+      useToastStore.getState().addToast('error', friendlyError(err));
+      return;
+    }
+    const ok = await confirmAsync({ title: 'Start review', message, confirmLabel: 'Start review' });
+    if (ok) await run(() => startReview(current.roundId, diagramId));
+  };
+
+  const startReviewButton = current.state === 'coding' && (
+    <button onClick={() => void handleStartReview()} disabled={busy} className={buttonClass} style={secondaryStyle}>
+      Start review
+    </button>
+  );
 
   const handleUnlock = async () => {
     const ok = await confirmAsync({
@@ -98,6 +123,7 @@ export function RoundBanner() {
         <button onClick={() => void handleUnlock()} disabled={busy} className={buttonClass} style={secondaryStyle}>
           Unlock to fix
         </button>
+        {startReviewButton}
         {backToCoding}
       </Bar>
     );
@@ -118,7 +144,60 @@ export function RoundBanner() {
       >
         Relock
       </button>
+      {startReviewButton}
       {backToCoding}
+    </Bar>
+  );
+}
+
+/** The review's banner: the summary, and on the diagram Prev / Next, which
+ *  pan to each disagreement in reading order (the table has its own). */
+function ReviewBar({ roundName }: { roundName: string | null }) {
+  const review = useCanvasReview();
+  const onDiagram = useCloudStore((s) => s.canvasMode) === 'diagram';
+  const elements = useDiagramStore((s) => s.elements);
+  const order = useMemo(() => (review ? disagreementOrder(review.moves, elements) : []), [review, elements]);
+  const summary = review ? reviewSummary(review.moves) : null;
+
+  const step = (dir: 1 | -1) => {
+    const { selectedIds } = useDiagramStore.getState();
+    const id = stepDisagreement(order, selectedIds.length === 1 ? selectedIds[0] : null, dir);
+    if (id) focusElement(id);
+  };
+
+  const parts = [roundName ? `Review for "${roundName}".` : 'Review.'];
+  if (summary) {
+    parts.push(`${summary.agree} agree · ${summary.disagree} disagree · ${summary.settled} of ${summary.disagree} settled`);
+    if (review?.finalized) parts.push('Finalized (read-only).');
+  }
+
+  return (
+    <Bar
+      icon={<Users size={16} style={{ color: theme.sidebar.accent, flexShrink: 0 }} aria-hidden />}
+      message={parts.join(' ')}
+    >
+      {onDiagram && review && (
+        <>
+          <button
+            onClick={() => step(-1)}
+            disabled={order.length === 0}
+            className={`${buttonClass} inline-flex items-center gap-1`}
+            style={secondaryStyle}
+            title="Previous disagreement"
+          >
+            <ChevronLeft size={14} aria-hidden /> Prev
+          </button>
+          <button
+            onClick={() => step(1)}
+            disabled={order.length === 0}
+            className={`${buttonClass} inline-flex items-center gap-1`}
+            style={secondaryStyle}
+            title="Next disagreement"
+          >
+            Next <ChevronRight size={14} aria-hidden />
+          </button>
+        </>
+      )}
     </Bar>
   );
 }

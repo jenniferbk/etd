@@ -6,6 +6,7 @@ import { useDiagramStore } from '../../store';
 import { theme } from '../../utils/theme';
 import { ArgumentShape } from './shapes/ArgumentShape';
 import { PresenceOutlines } from './shapes/PresenceOutlines';
+import { ReviewRings } from './shapes/ReviewRings';
 import { LiveCursors } from './shapes/LiveCursors';
 import { getLiveSession } from '../../live/liveSession';
 import { TeacherSupportShape } from './shapes/TeacherSupportShape';
@@ -1241,6 +1242,9 @@ export function Canvas({ connectMode: connectModeProp, onConnectionStart, connec
 
           {/* Elements other than containers draw above connections */}
           {others.map(renderElement)}
+
+          {/* Agreement rings around each move (review mode only) */}
+          <ReviewRings elements={elements} />
 
           {/* Teammates' selections (live collaboration) */}
           <PresenceOutlines elements={elements} />

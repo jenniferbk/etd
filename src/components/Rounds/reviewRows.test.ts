@@ -5,7 +5,9 @@ import type { LiveDoc } from '../../live/ops';
 import { buildDataset } from '../../data/buildRows';
 import type { Resolved, ReviewMove, ReviewMoveCoder } from '../../rounds/agreement';
 import type { Vocabulary } from '../../data/vocabulary';
-import { codeText, needsDiscussion, reviewRowIndexForElement, reviewRows } from './reviewRows';
+import {
+  codeText, disagreementOrder, needsDiscussion, reviewRowIndexForElement, reviewRows, stepDisagreement,
+} from './reviewRows';
 
 type E = Record<string, unknown> & { id: string };
 
@@ -134,5 +136,48 @@ describe('codeText', () => {
 
   it('shows an id the vocabulary does not know', () => {
     expect(codeText(r('question', 'gone', 'kGone'), vocab)).toBe('Question · gone · kGone');
+  });
+});
+
+describe('disagreementOrder', () => {
+  const disagreed = (id: string) => reviewMove(id, { agreement: { moveId: id, status: 'disagreed', split: 'type' } });
+  const agreed = (id: string) => reviewMove(id, { agreement: { moveId: id, status: 'agreed' } });
+  const el = (id: string, x: number, y: number) => ({ id, position: { x, y } });
+
+  it('lists disagreed moves in reading order: top to bottom, then left to right', () => {
+    const moves = [disagreed('low'), disagreed('right'), disagreed('left'), disagreed('top')];
+    const elements = [el('top', 500, 0), el('left', 0, 100), el('right', 300, 100), el('low', 0, 400)];
+    expect(disagreementOrder(moves, elements)).toEqual(['top', 'left', 'right', 'low']);
+  });
+
+  it('leaves out agreed and uncoded moves, and moves not on the canvas', () => {
+    const moves = [agreed('a'), reviewMove('n'), disagreed('d'), disagreed('gone')];
+    const elements = [el('a', 0, 0), el('n', 0, 10), el('d', 0, 20)];
+    expect(disagreementOrder(moves, elements)).toEqual(['d']);
+  });
+
+  it('is empty when nobody disagrees', () => {
+    expect(disagreementOrder([agreed('a')], [el('a', 0, 0)])).toEqual([]);
+  });
+});
+
+describe('stepDisagreement', () => {
+  const order = ['a', 'b', 'c'];
+
+  it('goes to the next or previous one, wrapping around', () => {
+    expect(stepDisagreement(order, 'a', 1)).toBe('b');
+    expect(stepDisagreement(order, 'c', 1)).toBe('a');
+    expect(stepDisagreement(order, 'b', -1)).toBe('a');
+    expect(stepDisagreement(order, 'a', -1)).toBe('c');
+  });
+
+  it('starts at the first (Next) or last (Prev) when the selection is not a disagreement', () => {
+    expect(stepDisagreement(order, null, 1)).toBe('a');
+    expect(stepDisagreement(order, 'other', 1)).toBe('a');
+    expect(stepDisagreement(order, 'other', -1)).toBe('c');
+  });
+
+  it('is null when there are none', () => {
+    expect(stepDisagreement([], 'a', 1)).toBeNull();
   });
 });

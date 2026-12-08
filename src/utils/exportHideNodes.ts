@@ -8,8 +8,10 @@ export const NOTE_BADGE_NAME = 'note-badge';
 export const NOTE_BADGE_SELECTOR = `.${NOTE_BADGE_NAME}`;
 /** Konva node name for teammates' live selection outlines. */
 export const PRESENCE_OUTLINE_NAME = 'presence-outline';
+/** Konva node name for the review's agreement rings. */
+export const REVIEW_RING_NAME = 'review-ring';
 /** Every canvas-only overlay that must never appear in an export. */
-export const CANVAS_ONLY_SELECTOR = `${NOTE_BADGE_SELECTOR}, .${PRESENCE_OUTLINE_NAME}`;
+export const CANVAS_ONLY_SELECTOR = `${NOTE_BADGE_SELECTOR}, .${PRESENCE_OUTLINE_NAME}, .${REVIEW_RING_NAME}`;
 
 export interface HideableNode {
   visible(): boolean;

@@ -29,6 +29,8 @@ import { useCloudStore } from './store/cloudStore';
 import { useDiagramMode, usePermissions } from './store/roundStore';
 import { startCodingSync } from './rounds/codingSync';
 import { ReviewTable } from './components/Rounds/ReviewTable';
+import { ReviewPanel } from './components/Rounds/ReviewPanel';
+import { useReviewLoader, useSelectedReviewMove } from './components/Rounds/useCanvasReview';
 
 // hasWork: true when the canvas currently holds anything worth protecting
 // (used to decide whether restoring a session / finishing sign-in should
@@ -42,6 +44,12 @@ function hasWork(): boolean {
 function CanvasDataLayer() {
   const mode = useDiagramMode();
   return mode === 'review' ? <ReviewTable /> : <DiagramDataView coding={mode === 'coding'} />;
+}
+
+/** Below the canvas: in review mode, the review of the selected move; Properties otherwise. */
+function SelectionPanel() {
+  const selected = useSelectedReviewMove();
+  return selected ? <ReviewPanel {...selected} /> : <PropertiesPanel />;
 }
 
 function DiagramDataView({ coding }: { coding: boolean }) {
@@ -143,6 +151,8 @@ function App() {
   useDirtyTracking(user !== null && preview === null);
   useLiveSync();
   useCodebookMirror();
+  // Review mode: the canvas's rings, banner and review panel read this review.
+  useReviewLoader();
   // A coding copy saves the coder's codes to their layer (never the master).
   useEffect(() => startCodingSync(), []);
 
@@ -699,10 +709,11 @@ function App() {
             </div>
           )}
 
-          {/* Properties — hidden in full-screen, and under the Data view so
-              nothing editable sits below the grid. */}
+          {/* Properties (or, in review mode, the selected move's review) —
+              hidden in full-screen, and under the Data view so nothing
+              editable sits below the grid. */}
           <div className={fs || dataMode ? 'hidden' : ''} style={{ pointerEvents: preview ? 'none' : undefined }} inert={preview !== null}>
-            <PropertiesPanel />
+            <SelectionPanel />
           </div>
 
           {/* Settings Modal */}

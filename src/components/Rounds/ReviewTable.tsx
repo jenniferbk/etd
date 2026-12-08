@@ -5,23 +5,19 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, Flag } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
-import type { ConsensusCode } from '../../api/rounds';
 import { buildDataset } from '../../data/buildRows';
 import { useStoreDataSource } from '../../data/sources';
-import {
-  categoryChoices, effectiveCategory, hasCategories, kindChoices, nextCode, vocabularyFromCodebook,
-  type MoveCode, type Vocabulary,
-} from '../../data/vocabulary';
-import { reviewMoves, reviewSummary, SPLIT_LABEL, type ReviewMove } from '../../rounds/agreement';
-import { discussionNoteFor, upsertDiscussionNote } from '../../rounds/discussionNotes';
+import { vocabularyFromCodebook, type Vocabulary } from '../../data/vocabulary';
+import { reviewMoves, reviewSummary, SPLIT_LABEL } from '../../rounds/agreement';
+import { discussionNoteFor } from '../../rounds/discussionNotes';
 import { useReviewStore } from '../../rounds/reviewStore';
 import { useDiagramStore } from '../../store';
 import { useCloudStore } from '../../store/cloudStore';
 import { useOpenRoundContext, usePermissions, useRoundStore } from '../../store/roundStore';
 import { useToastStore } from '../../store/toastStore';
-import type { SupportType } from '../../types/elements';
-import { PickerOptions } from '../Properties/CodePicker';
 import { RowMenu } from '../DataView/RowMenu';
+import { ConsensusPicker } from './ConsensusPicker';
+import { DiscussionNote } from './DiscussionNote';
 import { codeText, needsDiscussion, reviewRoundId, reviewRowIndexForElement, reviewRows, type ReviewRow } from './reviewRows';
 
 const EMPTY_VOCAB: Vocabulary = { categories: [], kinds: [] };
@@ -34,121 +30,8 @@ const RULE_GROUP = '#A6A6A6';
 const RULE_ROW = '#E3E3E3';
 const CURRENT_OUTLINE = '#2563EB'; // the row Prev / Next or a jump landed on
 
-const TYPE_OPTIONS: { value: SupportType | ''; label: string }[] = [
-  { value: '', label: '—' },
-  { value: 'action', label: 'Action' },
-  { value: 'question', label: 'Question' },
-  { value: 'other', label: 'Other' },
-];
-
-const selectClass =
-  'block w-full min-w-0 rounded-md border border-[var(--border)] bg-white! px-1! py-0.5! text-[12px] text-[var(--text)] disabled:cursor-not-allowed disabled:opacity-60';
 const buttonClass =
   'inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-white! px-2.5! py-1! text-[13px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--hover)] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-white';
-
-/** What the Consensus picker shows: the explicit pick, else the agreed code; null = blank. */
-function shownConsensus(m: ReviewMove): MoveCode | null {
-  if (m.consensus?.supportType === null) return null;
-  const e = m.effective;
-  if (!e) return null;
-  return {
-    supportType: e.supportType,
-    ...(e.categoryId ? { category: e.categoryId } : {}),
-    ...(e.kindId ? { subtype: e.kindId } : {}),
-  };
-}
-
-const toConsensus = (c: MoveCode): ConsensusCode => ({
-  supportType: c.supportType, category: c.category ?? null, subtype: c.subtype ?? null,
-});
-const BLANK: ConsensusCode = { supportType: null, category: null, subtype: null };
-
-/** The compact Type → Category → Kind picker, with a blank (—) type for "no consensus". */
-function ConsensusPicker({ move, vocab, disabled }: { move: ReviewMove; vocab: Vocabulary; disabled: boolean }) {
-  const code = shownConsensus(move);
-  const pick = (next: ConsensusCode) => void useReviewStore.getState().setConsensus(move.moveId, next);
-  const type = code?.supportType ?? '';
-  // Edit from what is shown: a kind's own category.
-  const shown: MoveCode | null = code ? { ...code, category: effectiveCategory(code, vocab) } : null;
-  const kindType = shown && shown.supportType !== 'action' ? shown.supportType : null;
-
-  return (
-    <div className="flex flex-col gap-0.5">
-      <select
-        aria-label="Consensus type"
-        className={selectClass}
-        value={type}
-        disabled={disabled}
-        onChange={(e) => {
-          const v = e.target.value as SupportType | '';
-          pick(v === '' ? BLANK : toConsensus(nextCode(shown ?? { supportType: 'action' }, { type: v }, vocab)));
-        }}
-      >
-        {TYPE_OPTIONS.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
-      </select>
-      {shown && kindType && hasCategories(vocab, kindType) && (
-        <select
-          aria-label="Consensus category"
-          className={selectClass}
-          value={shown.category ?? ''}
-          disabled={disabled}
-          onChange={(e) => pick(toConsensus(nextCode(shown, { category: e.target.value || null }, vocab)))}
-        >
-          <PickerOptions options={categoryChoices(vocab, kindType, shown.category)} />
-        </select>
-      )}
-      {shown && kindType && (
-        <select
-          aria-label="Consensus kind"
-          className={selectClass}
-          value={shown.subtype ?? ''}
-          disabled={disabled}
-          onChange={(e) => pick(toConsensus(nextCode(shown, { kind: e.target.value || null }, vocab)))}
-        >
-          <PickerOptions options={kindChoices(vocab, kindType, shown.category, shown.subtype)} />
-        </select>
-      )}
-    </div>
-  );
-}
-
-/** The move's discussion note: saved on blur; follows teammates' edits while not being typed in. */
-function DiscussionNote({ moveId, text, readOnly }: { moveId: string; text: string; readOnly: boolean }) {
-  const [draft, setDraft] = useState(text);
-  const [focused, setFocused] = useState(false);
-  // Only a note the user actually typed in is written back, so a blur can't
-  // undo a teammate's edit that arrived while the box had focus.
-  const typed = useRef(false);
-  if (!focused && draft !== text) setDraft(text);
-
-  if (readOnly) {
-    return <div className="whitespace-pre-wrap">{text}</div>;
-  }
-  const rows = Math.min(8, Math.max(2, Math.ceil(draft.length / 28) + draft.split('\n').length - 1));
-  return (
-    <textarea
-      aria-label="Discussion note"
-      placeholder="Discussion note"
-      className="block w-full resize-none rounded-md border border-[var(--border)] bg-white! px-1! py-0.5! text-[12px] leading-[16px] text-[var(--text)] placeholder:text-[var(--text-secondary)]"
-      rows={rows}
-      value={draft}
-      onFocus={() => { typed.current = false; setFocused(true); }}
-      onChange={(e) => { typed.current = true; setDraft(e.target.value); }}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') {
-          typed.current = false;
-          setDraft(text);
-          e.currentTarget.blur();
-        }
-      }}
-      onBlur={() => {
-        setFocused(false);
-        if (typed.current) upsertDiscussionNote(moveId, draft);
-        typed.current = false;
-      }}
-    />
-  );
-}
 
 const ReviewTableRow = memo(function ReviewTableRow({ row, first, vocab, note, current, consensusDisabled, notesReadOnly, onMenu }: {
   row: ReviewRow;
