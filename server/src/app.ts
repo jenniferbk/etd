@@ -8,6 +8,7 @@ import { resetRoutes } from './routes/resets.js';
 import { diagramRoutes } from './routes/diagrams.js';
 import { folderRoutes } from './routes/folders.js';
 import { codebookRoutes } from './routes/codebook.js';
+import { adminRoutes } from './routes/admin.js';
 import type { Db } from './db.js';
 import { LiveRooms, type LiveOptions } from './live.js';
 
@@ -40,6 +41,7 @@ export function createApp(db: Db, opts: { staticDir?: string; live?: LiveOptions
   app.use('/api', folderRoutes(db));
   app.use('/api', codebookRoutes(db));
   app.use('/api', groupRoutes(db));
+  app.use('/api/admin', adminRoutes(db, live));
 
   // Catch-all so unknown /api routes return JSON, not Express's HTML 404 —
   // must come after every router above.

@@ -51,6 +51,20 @@ export async function apiBlob(path: string): Promise<Blob | null> {
   return res.ok ? res.blob() : null;
 }
 
+/** The ApiError for a failed response, using the server's JSON `error` message when it sent one. */
+export async function errorFrom(res: Response): Promise<ApiError> {
+  let message = `request failed (${res.status})`;
+  let parsedBody: unknown;
+  try {
+    parsedBody = await res.json();
+    const body = parsedBody as { error?: string };
+    if (body.error) message = body.error;
+  } catch {
+    // non-JSON error body; keep the generic message
+  }
+  return new ApiError(res.status, message, parsedBody);
+}
+
 export async function api<T>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
   const headers: Record<string, string> = {};
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
@@ -63,18 +77,7 @@ export async function api<T>(path: string, opts: { method?: string; body?: unkno
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
   });
 
-  if (!res.ok) {
-    let message = `request failed (${res.status})`;
-    let parsedBody: unknown;
-    try {
-      parsedBody = await res.json();
-      const body = parsedBody as { error?: string };
-      if (body.error) message = body.error;
-    } catch {
-      // non-JSON error body; keep the generic message
-    }
-    throw new ApiError(res.status, message, parsedBody);
-  }
+  if (!res.ok) throw await errorFrom(res);
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }

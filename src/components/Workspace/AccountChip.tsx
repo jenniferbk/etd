@@ -1,10 +1,14 @@
-import { useEffect, useRef } from 'react';
-import { LogOut } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { DatabaseBackup, LogOut } from 'lucide-react';
 import { MenuItem } from '../Toolbar/MenuItem';
 import { useMenu } from '../Toolbar/useMenu';
 import { theme } from '../../utils/theme';
 import { useAuthStore } from '../../api/authStore';
 import { useCloudStore } from '../../store/cloudStore';
+import { useToastStore } from '../../store/toastStore';
+import { fetchDatabaseBackup } from '../../api/admin';
+import { friendlyError } from '../../api/friendlyError';
+import { saveFile } from '../../utils/saveFile';
 
 // First letters of up to the first two "words" in the display name — matches
 // initials-avatar conventions elsewhere (e.g. Slack, Google) closely enough
@@ -22,6 +26,7 @@ export function AccountChip() {
   const user = useAuthStore((s) => s.user);
   const { isOpen, toggle, close, menuRef, triggerRef } = useMenu();
   const signOutRef = useRef<HTMLButtonElement | null>(null);
+  const [backingUp, setBackingUp] = useState(false);
 
   useEffect(() => {
     if (isOpen) requestAnimationFrame(() => signOutRef.current?.focus());
@@ -40,6 +45,24 @@ export function AccountChip() {
     await useAuthStore.getState().signOut();
     useCloudStore.getState().clearCloudTarget();
     useCloudStore.getState().setView('canvas');
+  };
+
+  // Site admins only: a full copy of the server database, for safekeeping.
+  const handleBackup = async () => {
+    setBackingUp(true);
+    try {
+      const { blob, name } = await fetchDatabaseBackup();
+      const saved = await saveFile({
+        data: blob, suggestedName: name, mimeType: 'application/vnd.sqlite3',
+        extension: '.sqlite', description: 'ETD database backup',
+      });
+      if (saved) useToastStore.getState().addToast('info', `Saved ${name}.`);
+    } catch (err) {
+      useToastStore.getState().addToast('error', friendlyError(err, 'The backup could not be downloaded — please try again.'));
+    } finally {
+      setBackingUp(false);
+      close();
+    }
   };
 
   if (!user) return null;
@@ -86,6 +109,14 @@ export function AccountChip() {
               {user.email}
             </p>
           </div>
+          {user.isSiteAdmin && (
+            <MenuItem
+              icon={DatabaseBackup}
+              label="Download database backup"
+              isLoading={backingUp}
+              onClick={() => void handleBackup()}
+            />
+          )}
           <MenuItem
             ref={signOutRef}
             icon={LogOut}

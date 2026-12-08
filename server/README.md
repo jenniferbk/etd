@@ -505,6 +505,14 @@ ETD_BACKUP_DIR=/EDIT-ME/path/to/OneDrive-synced-folder/etd-backups
 
 so that offsite copies happen automatically without a separate upload step.
 
+**On-demand copy:** a site admin can also download a copy at any time from
+the app: the account menu (initials circle) → **Download database backup**,
+or `GET /api/admin/backup` with a site-admin token. It flushes unsaved live
+edits, then takes the same online SQLite backup, so nobody needs to stop
+working. The copy holds every group's data and password hashes (login,
+invite, and reset tokens are stored only as hashes), so keep it on an
+encrypted disk. Group admins who are not site admins are refused.
+
 **To restore a snapshot:**
 
 ```bash
