@@ -125,6 +125,17 @@ describe('coder layers', () => {
     expect((await put(adminToken, 'm1', code())).status).toBe(403);
   });
 
+  it('a save that names another coder (the session changed to someone else) is refused and writes nothing', async () => {
+    const { A, B, put, codeRows } = await setup();
+    const r = await put(B.token, 'm1', { ...code(), coderId: A.id });
+    expect(r.status).toBe(401);
+    expect(r.body).toEqual({ error: 'signed in as a different user' });
+    expect(codeRows(A.id)).toEqual([]);
+    expect(codeRows(B.id)).toEqual([]);
+    expect((await put(A.token, 'm1', { ...code(), coderId: A.id })).status).toBe(204);
+    expect(codeRows(A.id)).toEqual([{ moveId: 'm1' }]);
+  });
+
   it('submit and take back; both logged; my-coding shows submitted', async () => {
     const { A, B, d1, submit, unsubmit, myCoding, logActions, other } = await setup();
     expect((await myCoding(A.token))[0]).toMatchObject({ diagramId: d1, submitted: false });

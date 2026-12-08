@@ -186,6 +186,26 @@ describe('coding sync', () => {
     expect(await leaving).toBe(false);
   });
 
+  it('every save names the coder who opened the copy, so another user\'s session can\'t take the codes', async () => {
+    useCodingStore.getState().stop();
+    useAuthStore.setState({ user: { id: 7, email: 'coder@example.invalid', displayName: 'Coder' } as never });
+    useCodingStore.getState().start(ROUND, DIAGRAM, []);
+    code('m1', 'question', 'q1');
+    await vi.advanceTimersByTimeAsync(800);
+    expect(api.putMyCode).toHaveBeenCalledTimes(1);
+    expect(api.putMyCode.mock.calls[0][3]).toBe(7);
+    // Someone else signs in: the server refuses the save (401); the codes stay unsaved.
+    api.putMyCode.mockRejectedValue(new ApiError(401, 'signed in as a different user'));
+    api.getRoundContext.mockRejectedValue(new ApiError(401, 'signed in as a different user'));
+    useAuthStore.setState({ user: { id: 8, email: 'other@example.invalid', displayName: 'Other' } as never });
+    code('m2', 'other', 'o1');
+    await vi.advanceTimersByTimeAsync(800);
+    expect(api.putMyCode.mock.calls.every((c) => c[3] === 7)).toBe(true);
+    expect(useCodingStore.getState().saveState).toBe('signedOut');
+    expect(hasUnsavedCodes()).toBe(true);
+    useAuthStore.setState({ user: null });
+  });
+
   it('after a 401, signing in again resumes saving', async () => {
     api.putMyCode.mockRejectedValueOnce(new ApiError(401, 'unauthorized'));
     api.getRoundContext.mockRejectedValue(new ApiError(401, 'unauthorized'));

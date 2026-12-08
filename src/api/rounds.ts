@@ -92,10 +92,12 @@ export const getMyCoding = (gid: number) => api<MyCodingItem[]>(`/api/groups/${g
 
 export const getMyCodes = (rid: number, did: number) => api<LayerCode[]>(`${roundDiagram(rid, did)}/my-codes`);
 
-export const putMyCode = (rid: number, did: number, code: LayerCode) => {
+/** `coderId`: the user the codes belong to; the server refuses (401) when the
+ *  session is someone else's. */
+export const putMyCode = (rid: number, did: number, code: LayerCode, coderId?: number) => {
   const { moveId, supportType, category, subtype, note, flagged } = code;
   return api<void>(`${roundDiagram(rid, did)}/my-codes/${move(moveId)}`, {
-    method: 'PUT', body: { supportType, category, subtype, note, flagged },
+    method: 'PUT', body: { supportType, category, subtype, note, flagged, coderId },
   });
 };
 

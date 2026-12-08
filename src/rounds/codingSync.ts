@@ -77,6 +77,9 @@ let rerun = false;
 /** A 401/403/409 ended saving for this copy; `terminalStatus` says which. */
 let terminal = false;
 let terminalStatus: number | null = null;
+/** The signed-in user who opened this coding copy: saves name them, so a
+ *  session that changed to someone else can't put these codes in their layer. */
+let coderId: number | undefined;
 /** The sync itself is writing the diagram store. */
 let applying = false;
 /** Leaving coding (review started, the round changed) is under way. */
@@ -120,6 +123,7 @@ export const useCodingStore = create<CodingState>((set, get) => ({
 
   start(roundId, diagramId, codes) {
     reset();
+    coderId = useAuthStore.getState().user?.id;
     base = docFromStore();
     elements = useDiagramStore.getState().elements;
     set({
@@ -219,7 +223,7 @@ async function sendPending(gen: number): Promise<void> {
   let failed = false;
   for (const w of writes) {
     try {
-      await putMyCode(roundId, diagramId, w);
+      await putMyCode(roundId, diagramId, w, coderId);
     } catch (err) {
       if (gen !== generation) return;
       if (isTerminal(err)) {
@@ -271,7 +275,9 @@ function onTerminal(err: unknown): void {
 }
 
 /** After a 401: the user may have signed in again (here or in another tab),
- *  so try once more; another 401 stops again. */
+ *  so try once more; another 401 stops again. If someone else signed in, the
+ *  server refuses with 401 too, and the codes stay here unsaved until the
+ *  coder signs back in. */
 function resumeAfterSignIn(): void {
   if (!active() || !terminal || terminalStatus !== 401 || getToken() === null) return;
   terminal = false;
@@ -441,7 +447,7 @@ function sendWithKeepalive(): void {
       method: 'PUT',
       keepalive: true,
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      body: JSON.stringify({ supportType, category, subtype, note, flagged }),
+      body: JSON.stringify({ supportType, category, subtype, note, flagged, coderId }),
     }).catch(() => undefined);
   }
 }

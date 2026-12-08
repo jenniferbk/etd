@@ -554,6 +554,10 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
       subtype: z.string().nullable(),
       note: z.string().max(2000),
       flagged: z.boolean(),
+      /** The coder the client means to save for. A tab whose session changed to
+       *  another user (sign-in here or in another tab) must not save its
+       *  pending codes into that user's layer. */
+      coderId: z.number().int().optional(),
     })
     .refine((c) => c.supportType !== 'action' || (c.category === null && c.subtype === null));
 
@@ -592,6 +596,10 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
     const parsed = layerCodeSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'invalid request' });
+      return;
+    }
+    if (parsed.data.coderId !== undefined && parsed.data.coderId !== req.user!.id) {
+      res.status(401).json({ error: 'signed in as a different user' });
       return;
     }
     const moveId = req.params.moveId;
