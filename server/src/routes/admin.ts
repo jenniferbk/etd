@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import Database from 'better-sqlite3';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -34,6 +35,14 @@ export function adminRoutes(db: Db, live: LiveRooms): Router {
       dir = await mkdtemp(join(tmpdir(), 'etd-backup-'));
       const file = join(dir, 'etd.sqlite');
       await db.backup(file);
+      // The copy inherits WAL mode; switch it to a single self-contained file
+      // so it opens anywhere (even read-only) without -wal/-shm side files.
+      const copy = new Database(file);
+      try {
+        copy.pragma('journal_mode = DELETE');
+      } finally {
+        copy.close();
+      }
       const name = backupFileName(new Date());
       console.log(`${new Date().toISOString()}: database backup downloaded by user ${req.user!.id}`);
       res.setHeader('Cache-Control', 'no-store');

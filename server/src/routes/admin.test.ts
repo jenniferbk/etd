@@ -4,7 +4,10 @@ import Database from 'better-sqlite3';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { auth, makeTestServer } from '../../test/helpers.js';
+import { ADMIN_EMAIL, ADMIN_PASSWORD, auth, makeTestServer } from '../../test/helpers.js';
+import { createApp } from '../app.js';
+import { bootstrap } from '../bootstrap.js';
+import { openDb } from '../db.js';
 
 const binary = (res: import('superagent').Response, cb: (err: Error | null, body: Buffer) => void) => {
   const chunks: Buffer[] = [];
@@ -59,5 +62,23 @@ describe('database backup download', () => {
   it('refuses a request with no session', async () => {
     const { app } = await makeTestServer();
     expect((await request(app).get('/api/admin/backup')).status).toBe(401);
+  });
+
+  it('sends a single self-contained file even when the live database uses WAL', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'etd-backup-wal-'));
+    try {
+      const db = openDb(join(dir, 'live.sqlite')); // file databases run in WAL mode
+      await bootstrap(db, { adminEmail: ADMIN_EMAIL, adminPassword: ADMIN_PASSWORD, initialGroup: 'COMS' });
+      const app = createApp(db);
+      const login = await request(app).post('/api/auth/login').send({ email: ADMIN_EMAIL, password: ADMIN_PASSWORD });
+      const res = await request(app).get('/api/admin/backup').set(auth(login.body.token)).buffer(true).parse(binary);
+      expect(res.status).toBe(200);
+      const body = res.body as Buffer;
+      // Header bytes 18-19 are 1 for a rollback journal, 2 for WAL: the copy opens anywhere, even read-only.
+      expect([body[18], body[19]]).toEqual([1, 1]);
+      db.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
