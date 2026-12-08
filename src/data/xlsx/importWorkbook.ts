@@ -346,9 +346,10 @@ export function planImport(read: ReadWorkbook, current: Map<number, LiveDoc | nu
   }
 
   // ---- categories next: a Kind changed on the same row must agree with its Category.
-  /** Per changed, valid Category cell (keyed by its move's kind key): the category
-   *  chosen and the edit a Kind on the row then rides on. */
-  const categoryOutcome = new Map<string, { categoryId: string | null; dependsOn?: string }>();
+  /** Per changed Category cell (keyed by its move's kind key): the category chosen
+   *  and the edit a Kind on the row then rides on, or `rejected` when the Category
+   *  was skipped (a Kind changed on the same row is then skipped too). */
+  const categoryOutcome = new Map<string, { categoryId: string | null; dependsOn?: string; rejected?: true }>();
   for (const [key, cells] of byKey) {
     const t = cells[0].target;
     if (t.kind !== 'moveCategory') continue;
@@ -356,15 +357,23 @@ export function planImport(read: ReadWorkbook, current: Map<number, LiveDoc | nu
     const doc = docOf(d);
     const el = doc ? moveOf(doc, t.moveId) : undefined;
     const where = () => `${diagramName(d)} · move ${moveName(el, t.moveId)} Category`;
+    const kindKey = metaKey.moveKind(d, t.moveId);
+    const reject = () => { categoryOutcome.set(kindKey, { categoryId: null, rejected: true }); };
     // Compared by label, so a category renamed in the codebook after export is not a change.
+    const skipsBefore = skipped.length;
     const got = reduce(key, cells, (v) => v.trim(), (v, o) => norm(v) === norm(o.label ?? ''), where, 'invalidValue');
-    if (!got) continue;
+    if (!got) {
+      // reduce skipped an edited cell (invalid, or rows disagreeing): the Category was changed but not applied.
+      if (skipped.length > skipsBefore) reject();
+      continue;
+    }
     const row = got.cell.row;
-    if (!doc) { skip(row, 'diagramMissing', `Row ${row}: ${diagramName(d)} is no longer in this group.`); continue; }
-    if (!el) { skip(row, 'moveDeleted', `Row ${row}: the move was deleted from ${diagramName(d)} since the export.`); continue; }
+    if (!doc) { reject(); skip(row, 'diagramMissing', `Row ${row}: ${diagramName(d)} is no longer in this group.`); continue; }
+    if (!el) { reject(); skip(row, 'moveDeleted', `Row ${row}: the move was deleted from ${diagramName(d)} since the export.`); continue; }
     const cur = asSupportType(el.supportType);
     const at = rowType(d, t.moveId, t.slot, cur);
     if ('skip' in at) {
+      reject();
       if (at.skip === 'untyped') skip(row, 'kindOnUntypedMove', `Row ${row}: ${where()} ${shown(got.value)} needs a Type (Question or Other) first; the move is still untyped.`);
       else skip(row, 'categoryWrongType', `Row ${row}: ${where()} ${shown(got.value)} wasn’t applied: the move is now typed ${typeDisplay(cur)} in the diagram.`);
       continue;
@@ -374,19 +383,21 @@ export function planImport(read: ReadWorkbook, current: Map<number, LiveDoc | nu
     if (got.value !== '') {
       const c = findCategoryByLabel(cb, got.value, type);
       if (!c) {
+        reject();
         const other = findCategoryByLabel(cb, got.value);
         if (other) skip(row, 'categoryWrongType', `Row ${row}: ${where()} ${shown(got.value)} is a ${TYPE_LABEL[other.type]} category, but the move is typed ${TYPE_LABEL[type]}.`);
         else skip(row, 'categoryNotInCodebook', `Row ${row}: ${where()} ${shown(got.value)} is not in the codebook.`);
         continue;
       }
       if (c.status === 'retired') {
+        reject();
         skip(row, 'categoryNotInCodebook', `Row ${row}: ${where()} ${shown(got.value)} is retired in the codebook.`);
         continue;
       }
       categoryId = c.id;
     }
     const outcome: { categoryId: string | null; dependsOn?: string } = { categoryId, dependsOn: at.dependsOn };
-    categoryOutcome.set(metaKey.moveKind(d, t.moveId), outcome);
+    categoryOutcome.set(kindKey, outcome);
     const curKind = storedKind(el);
     const curCat = shownCategory(curKind, typeof el.category === 'string' ? el.category : '');
     const retyping = type !== cur; // the retype clears the category, so it must be set again
@@ -451,7 +462,7 @@ export function planImport(read: ReadWorkbook, current: Map<number, LiveDoc | nu
           continue;
         }
         // Only when both cells changed: a Kind changed alone carries its own category.
-        if (cat && k.categoryId && k.categoryId !== cat.categoryId) {
+        if (cat && !cat.rejected && k.categoryId && k.categoryId !== cat.categoryId) {
           const wanted = cat.categoryId === null ? '(blank)' : `“${categoryName(cat.categoryId)}”`;
           skip(row, 'kindCategoryMismatch',
             `Row ${row}: ${where()} ${shown(got.value)} is in the category “${categoryName(k.categoryId)}”, but the row’s Category is ${wanted}, so the Kind wasn’t applied.`);
@@ -459,6 +470,13 @@ export function planImport(read: ReadWorkbook, current: Map<number, LiveDoc | nu
         }
         kindId = k.id;
         kindCategoryId = k.categoryId;
+      }
+      // Both cells changed but the Category was skipped: the Kind can't be checked
+      // against it, so it isn't applied either (spec §4.3).
+      if (cat?.rejected) {
+        skip(row, 'kindCategoryMismatch',
+          `Row ${row}: ${where()} ${shown(got.value)} wasn’t applied because the row’s Category wasn’t.`);
+        continue;
       }
       const curId = storedKind(el) ? resolveKind(cb, storedKind(el)).id : '';
       const retyping = type !== cur; // the retype clears the kind, so it must be set again

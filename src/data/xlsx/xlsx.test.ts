@@ -524,6 +524,43 @@ describe('xlsx import', () => {
     ]);
   });
 
+  it('category and kind both changed, category skipped → kind skipped too (kindCategoryMismatch)', async () => {
+    const buf = await editSheet(await exportOf(fresh()), (ws) => {
+      // An Other category on a Question row: the Category is skipped, so the Kind must not ride in.
+      const qm1 = rowWhere(ws, 'move_id_question', 'qm1');
+      ws.getCell(qm1, col('question_category')).value = 'Revoicing';
+      ws.getCell(qm1, col('question_kind')).value = 'Justify';
+    });
+    const plan = planImport(await readExportWorkbook(buf), currentOf(fresh()), makeCb());
+    expect(plan.changes).toEqual([]);
+    expect(plan.conflicts).toEqual([]);
+    expect(plan.skipped.map((s) => s.reason)).toEqual(['categoryWrongType', 'kindCategoryMismatch']);
+    expect(plan.skipped[1].describe).toMatch(/wasn’t applied because the row’s Category wasn’t/);
+  });
+
+  it('category unknown, retired, or not text (an error cell) with a changed kind → kind skipped too', async () => {
+    const buf = await editSheet(await exportOf(fresh()), (ws) => {
+      const qm1 = rowWhere(ws, 'move_id_question', 'qm1');
+      ws.getCell(qm1, col('question_category')).value = 'Nope';
+      ws.getCell(qm1, col('question_kind')).value = 'Justify';
+      const qa = rowWhere(ws, 'move_id_question', 'qa');
+      ws.getCell(qa, col('question_category')).value = 'cat kq3';
+      ws.getCell(qa, col('question_kind')).value = 'Clarify';
+      const qb = rowWhere(ws, 'move_id_question', 'qb');
+      ws.getCell(qb, col('question_category')).value = { error: '#N/A' }; // not text → invalidValue
+      ws.getCell(qb, col('question_kind')).value = 'Clarify';
+    });
+    const cb = makeCb();
+    cb.categories.find((c) => c.label === 'cat kq3')!.status = 'retired';
+    const plan = planImport(await readExportWorkbook(buf), currentOf(fresh()), cb);
+    expect(plan.changes).toEqual([]);
+    expect(plan.conflicts).toEqual([]);
+    const reasons = plan.skipped.map((s) => s.reason);
+    expect(reasons.filter((r) => r === 'kindCategoryMismatch')).toHaveLength(3);
+    expect(reasons.filter((r) => r !== 'kindCategoryMismatch').sort())
+      .toEqual(['categoryNotInCodebook', 'categoryNotInCodebook', 'invalidValue']);
+  });
+
   it('category label of the other type → categoryWrongType', async () => {
     const buf = await editSheet(await exportOf(fresh()), (ws) => {
       ws.getCell(rowWhere(ws, 'move_id_question', 'qa'), col('question_category')).value = 'Revoicing';
