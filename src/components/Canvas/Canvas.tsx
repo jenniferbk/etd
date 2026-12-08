@@ -22,7 +22,7 @@ import {
 } from '../../utils/orthogonalRouting';
 import { useToastStore } from '../../store/toastStore';
 import { useCloudStore } from '../../store/cloudStore';
-import { usePermissions } from '../../store/roundStore';
+import { useDiagramMode, usePermissions } from '../../store/roundStore';
 import { contextMenuItemsFor } from '../../rounds/gating';
 import { isArgumentElement, isSupportElement, isTeacherSupportElement, isInfoBoxElement, type ContributorType, type DiagramElement } from '../../types';
 import type {
@@ -172,7 +172,9 @@ export function Canvas({ connectMode: connectModeProp, onConnectionStart, connec
 
   const notes = useDiagramStore((s) => s.notes);
   const setNotesPanelOpen = useDiagramStore((s) => s.setNotesPanelOpen);
-  const noteCounts = useMemo(() => countNotesByAnchor(notes), [notes]);
+  // No note badges in a coding copy: shared notes are hidden there (spec §3.5).
+  const coding = useDiagramMode() === 'coding';
+  const noteCounts = useMemo(() => (coding ? new Map<string, number>() : countNotesByAnchor(notes)), [coding, notes]);
   const handleNoteBadgeClick = useCallback(
     (id: string) => {
       setSelectedIds([id]);

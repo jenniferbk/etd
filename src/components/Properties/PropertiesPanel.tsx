@@ -7,7 +7,8 @@ import { isArgumentElement, isSupportElement, isTeacherSupportElement, isInfoBox
 import { theme } from '../../utils/theme';
 import { ImageUpload } from './ImageUpload';
 import { CodePicker } from './CodePicker';
-import { usePermissions } from '../../store/roundStore';
+import { useDiagramMode, usePermissions } from '../../store/roundStore';
+import { CodingNoteFields } from '../Rounds/CodingNoteFields';
 import { useImagePaste } from '../../hooks/useImagePaste';
 import { requiredWidthForImage } from '../../utils/imageLayout';
 import { straightenRouting } from '../../utils/orthogonalRouting';
@@ -71,6 +72,8 @@ export function PropertiesPanel() {
   // (a disabled fieldset disables every control inside it); the code picker
   // follows `codes`, routing follows `layout`.
   const perms = usePermissions();
+  // A coding copy: the private note and meeting flag sit beside the code.
+  const coding = useDiagramMode() === 'coding';
 
   // Get the first selected element
   const selectedElement = selectedIds.length === 1
@@ -508,6 +511,7 @@ export function PropertiesPanel() {
                   onChange={(code) => setMoveCode(selectedElement.id, code)}
                 />
               </fieldset>
+              {coding && isSupportElement(selectedElement) && <CodingNoteFields moveId={selectedElement.id} />}
               <fieldset disabled={!perms.content} className="contents">
               {isSupportElement(selectedElement) && (
                 <div className="flex flex-col gap-1.5">

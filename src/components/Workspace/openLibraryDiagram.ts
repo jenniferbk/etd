@@ -1,16 +1,34 @@
 import { api } from '../../api/client';
 import { friendlyError } from '../../api/friendlyError';
+import { getMyCodes, type LayerCode } from '../../api/rounds';
 import type { CloudDiagram } from '../../api/types';
+import { stopLiveSession } from '../../live/liveSession';
+import type { LiveDoc } from '../../live/ops';
+import { overlayCodes } from '../../rounds/coding';
+import { settleCoding, useCodingStore } from '../../rounds/codingSync';
+import { modeFor } from '../../rounds/modes';
 import { useCloudStore } from '../../store/cloudStore';
 import { useDiagramStore } from '../../store';
 import { useRoundStore } from '../../store/roundStore';
 import { useToastStore } from '../../store/toastStore';
 import type { AnalyticNote, Connection, DiagramElement, EpisodeFields, StyleConfig, Transcript } from '../../types';
 
-/** Load a library diagram onto the canvas and switch to it. Resolves false
- *  (after a toast) when it couldn't be opened. */
-export async function openLibraryDiagram(id: number): Promise<boolean> {
+let opening = 0;
+
+/** An open is under way: the round context may already belong to the diagram
+ *  being opened while the canvas still shows the previous one. */
+export const isOpeningDiagram = (): boolean => opening > 0;
+
+/** Load a library diagram onto the canvas and switch to it. Every way of
+ *  opening a library diagram comes through here, so an assigned coder always
+ *  lands in their coding copy (spec §3.5). `viewMaster` opens a coder's
+ *  diagram on the master instead ("View master"). Resolves false (after a
+ *  toast, or when the user chose to stay) when it wasn't opened. */
+export async function openLibraryDiagram(id: number, opts: { viewMaster?: boolean } = {}): Promise<boolean> {
+  opening += 1;
   try {
+    // A coding copy on the canvas sends its pending codes first.
+    if (!(await settleCoding())) return false;
     const d = await api<CloudDiagram>(`/api/diagrams/${id}`);
     const snap = d.snapshot;
     if (!snap.elements || !snap.connections) {
@@ -24,13 +42,30 @@ export async function openLibraryDiagram(id: number): Promise<boolean> {
     // A context that can't be loaded refuses the open (the catch below toasts).
     const rounds = useRoundStore.getState();
     const prevViewMaster = rounds.viewMaster;
-    rounds.setViewMaster(false);
+    rounds.setViewMaster(opts.viewMaster ?? false);
+    let context;
     try {
-      await rounds.loadContext(id);
+      context = await rounds.loadContext(id);
     } catch (err) {
       useRoundStore.getState().setViewMaster(prevViewMaster);
       throw err;
     }
+    const after = useRoundStore.getState();
+    const coding = modeFor(context, after.viewMaster, after.viewReviewRoundId) === 'coding' ? context!.current! : null;
+    // The coding copy: the master with only this coder's codes, and no notes.
+    let codes: LayerCode[] | null = null;
+    let doc = snap as unknown as LiveDoc;
+    if (coding) {
+      codes = await getMyCodes(coding.roundId, id);
+      doc = overlayCodes(doc, codes);
+    }
+    // A live session on the canvas stops, and finishes sending its own
+    // edits, before a different document is loaded (switching between the
+    // master and a coding copy of one diagram included).
+    await stopLiveSession();
+    // From here to setCloudTarget nothing awaits, so the canvas never shows
+    // one diagram under another's mode.
+    useCodingStore.getState().stop();
     // Coming from another group's diagram: drop that target first, so its
     // codebook mirror doesn't write the old group's kinds into this diagram.
     const current = useCloudStore.getState().groupId;
@@ -40,20 +75,29 @@ export async function openLibraryDiagram(id: number): Promise<boolean> {
     // not the snapshot, so snap.name goes stale on rename until the next
     // content save. d.title is always current.
     useDiagramStore.getState().loadDiagram(
-      snap.elements as DiagramElement[],
-      snap.connections as Connection[],
+      doc.elements as unknown as DiagramElement[],
+      doc.connections as unknown as Connection[],
       d.title,
-      (snap.transcript ?? null) as Transcript | null,
-      snap.styleConfig as StyleConfig | undefined,
-      (snap.notes ?? []) as AnalyticNote[],
-      snap.episode as EpisodeFields | undefined,
+      (doc.transcript ?? null) as Transcript | null,
+      doc.styleConfig as StyleConfig | undefined,
+      (doc.notes ?? []) as unknown as AnalyticNote[],
+      doc.episode as EpisodeFields | undefined,
     );
     useCloudStore.getState().setCloudTarget(d.id, d.groupId, d.currentVersionId);
+    if (coding && codes) {
+      // Undo can't step back past the copy into the master's codes.
+      useDiagramStore.temporal.getState().clear();
+      useCloudStore.getState().setHistoryOpen(false);
+      useDiagramStore.getState().setNotesPanelOpen(false);
+      useCodingStore.getState().start(coding.roundId, id, codes);
+    }
     useCloudStore.getState().setView('canvas');
     return true;
   } catch (err) {
     useToastStore.getState().addToast('error', friendlyError(err));
     return false;
+  } finally {
+    opening -= 1;
   }
 }
 

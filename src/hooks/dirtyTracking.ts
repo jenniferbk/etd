@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useDiagramStore } from '../store';
 import { useCloudStore } from '../store/cloudStore';
+import { isCodingCanvas } from '../rounds/codingSync';
 
 // Incremented on every tracked diagram edit, regardless of the current
 // library save status — including while a save is in flight ('saving').
@@ -41,6 +42,8 @@ export function startDirtyTracking(): () => void {
       editTick += 1;
       const cloud = useCloudStore.getState();
       if (cloud.preview !== null) return;
+      // A coding copy saves itself to the coder's layer; the master is never dirty.
+      if (isCodingCanvas()) return;
       if (cloud.status === 'saved') cloud.setStatus('dirty');
     }
   });

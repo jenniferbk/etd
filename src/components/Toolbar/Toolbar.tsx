@@ -18,7 +18,7 @@ import {
 import { useDiagramStore, useTemporalStore } from '../../store';
 import { useToastStore } from '../../store/toastStore';
 import { useCloudStore } from '../../store/cloudStore';
-import { usePermissions } from '../../store/roundStore';
+import { useDiagramMode, usePermissions } from '../../store/roundStore';
 import { useAuthStore } from '../../api/authStore';
 import { saveToLibrary } from '../../hooks/librarySave';
 import { confirmAsync } from '../../store/confirmStore';
@@ -83,6 +83,8 @@ export function Toolbar({ onLoadTranscript, onOpenSettings, onOpenSignIn }: Tool
   const preview = useCloudStore((s) => s.preview);
   // A diagram locked for coding: importing and clearing would replace its content.
   const { content: canEditContent } = usePermissions();
+  // A coding copy hides shared notes and changes nothing but codes.
+  const coding = useDiagramMode() === 'coding';
 
   const canUndo = temporal.pastStates.length > 0;
   const canRedo = temporal.futureStates.length > 0;
@@ -328,17 +330,19 @@ export function Toolbar({ onLoadTranscript, onOpenSettings, onOpenSignIn }: Tool
               tooltip="Toggle legend"
               isActive={legendConfig.visible}
             />
-            <IconButton
-              onClick={() => setNotesPanelOpen(!notesPanelOpen)}
-              disabled={preview !== null}
-              icon={StickyNote}
-              tooltip="Notes"
-              shortcut="N"
-              isActive={notesPanelOpen}
-            />
+            {!coding && (
+              <IconButton
+                onClick={() => setNotesPanelOpen(!notesPanelOpen)}
+                disabled={preview !== null}
+                icon={StickyNote}
+                tooltip="Notes"
+                shortcut="N"
+                isActive={notesPanelOpen}
+              />
+            )}
             <IconButton
               onClick={onLoadTranscript}
-              disabled={preview !== null}
+              disabled={preview !== null || coding}
               icon={FileInput}
               tooltip="Load transcript"
             />

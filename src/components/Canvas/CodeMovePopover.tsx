@@ -6,6 +6,8 @@ import { isSupportElement, isTeacherSupportElement } from '../../types';
 import { theme } from '../../utils/theme';
 import { vocabularyFromStyleConfig } from '../../data/vocabulary';
 import { CodePicker } from '../Properties/CodePicker';
+import { CodingNoteFields } from '../Rounds/CodingNoteFields';
+import { useDiagramMode } from '../../store/roundStore';
 
 export function CodeMovePopover({ elementId, x, y, onClose }: {
   elementId: string;
@@ -18,6 +20,8 @@ export function CodeMovePopover({ elementId, x, y, onClose }: {
   const styleConfig = useDiagramStore((s) => s.styleConfig);
   const setMoveCode = useDiagramStore((s) => s.setMoveCode);
   const vocabulary = useMemo(() => vocabularyFromStyleConfig(styleConfig), [styleConfig]);
+  // A coding copy: a note and flag can be set from the right-click too.
+  const coding = useDiagramMode() === 'coding';
 
   useEffect(() => {
     const handleMouseDown = (e: MouseEvent) => {
@@ -59,6 +63,7 @@ export function CodeMovePopover({ elementId, x, y, onClose }: {
         }}
         onChange={(code) => setMoveCode(element.id, code)}
       />
+      {coding && isSupportElement(element) && <CodingNoteFields moveId={element.id} />}
     </div>
   );
 }

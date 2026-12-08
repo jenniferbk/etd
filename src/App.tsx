@@ -26,7 +26,8 @@ import { confirmAsync } from './store/confirmStore';
 import { theme } from './utils/theme';
 import { useAuthStore } from './api/authStore';
 import { useCloudStore } from './store/cloudStore';
-import { usePermissions } from './store/roundStore';
+import { useDiagramMode, usePermissions } from './store/roundStore';
+import { startCodingSync } from './rounds/codingSync';
 
 // hasWork: true when the canvas currently holds anything worth protecting
 // (used to decide whether restoring a session / finishing sign-in should
@@ -38,7 +39,9 @@ function hasWork(): boolean {
 
 /** The open diagram as a grid (canvas header's Data toggle). */
 function CanvasDataLayer() {
-  return <DataView source={useStoreDataSource()} permissions={usePermissions()} />;
+  // A coding copy's grid edits only the coder's codes: no Export all / Import.
+  const coding = useDiagramMode() === 'coding';
+  return <DataView source={useStoreDataSource()} permissions={usePermissions()} transfer={!coding} />;
 }
 
 function App() {
@@ -116,6 +119,8 @@ function App() {
   // A diagram in a coding round: without `content` nothing is added,
   // removed, duplicated or connected (spec §3.4).
   const { content: canEditContent } = usePermissions();
+  // A coding copy hides shared notes, so the N shortcut is off there.
+  const coding = useDiagramMode() === 'coding';
 
   const user = useAuthStore((s) => s.user);
   const view = useCloudStore((s) => s.view);
@@ -133,6 +138,8 @@ function App() {
   useDirtyTracking(user !== null && preview === null);
   useLiveSync();
   useCodebookMirror();
+  // A coding copy saves the coder's codes to their layer (never the master).
+  useEffect(() => startCodingSync(), []);
 
   // Defensive: preview is normally exited via "Back to current" (clears it
   // itself) since CanvasHeader's ← is disabled while previewing — but if the
@@ -460,6 +467,7 @@ function App() {
       // (browser new window) and Shift/Alt combos pass through untouched.
       if ((e.key === 'n' || e.key === 'N') && !isMod && !e.altKey && !e.shiftKey) {
         e.preventDefault();
+        if (coding) return;
         const d = useDiagramStore.getState();
         d.setNotesPanelOpen(!d.notesPanelOpen);
         return;
@@ -527,6 +535,7 @@ function App() {
     user,
     dataMode,
     canEditContent,
+    coding,
   ]);
 
   return (

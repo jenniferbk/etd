@@ -48,6 +48,16 @@ function setCurrent(session: LiveSession | null): void {
   current = session;
 }
 
+/** Sessions still finishing stop() (sending edits made before they left). */
+const stopping = new Set<Promise<void>>();
+
+/** Stop the running session, if any, and wait until every stopping session
+ *  has finished: nothing it sends can then land after what loads next. */
+export async function stopLiveSession(): Promise<void> {
+  if (current) void current.stop();
+  await Promise.all([...stopping]);
+}
+
 export class LiveSession {
   readonly diagramId: number;
   readonly clientId = generateUuid();
@@ -130,6 +140,16 @@ export class LiveSession {
     // even when stop() runs because other content is about to be loaded.
     void this.sendThumbnail();
     this.detach();
+    const done = this.finishStop();
+    stopping.add(done);
+    try {
+      await done;
+    } finally {
+      stopping.delete(done);
+    }
+  }
+
+  private async finishStop(): Promise<void> {
     await this.drain(3000);
     this.stopped = true;
     for (const t of [this.sendTimer, this.presenceTimer, this.stallTimer, this.cursorTimer]) if (t) clearTimeout(t);
@@ -298,6 +318,9 @@ export class LiveSession {
   }
 
   private onHello(data: Record<string, unknown>): void {
+    // A session that has left must not load its document over what the
+    // canvas shows now (a coding copy, another diagram).
+    if (this.detached) return;
     const doc = data.doc as LiveDoc;
     const you = data.you as { color: string };
     this.attempt = 0;

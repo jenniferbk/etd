@@ -11,9 +11,16 @@ vi.stubGlobal('localStorage', {
   clear: () => void localStorageStore.clear(),
 });
 
-import { canReuseOpenDiagram } from './openLibraryDiagram';
+// Node has no canvas: loadDiagram's auto-size needs a stub.
+vi.mock('../../utils/textMeasure', () => ({
+  calculateElementSize: () => ({ width: 0, height: 0 }),
+}));
+
+import { canReuseOpenDiagram, openLibraryDiagram } from './openLibraryDiagram';
 import { useCloudStore } from '../../store/cloudStore';
+import { useDiagramStore } from '../../store';
 import { useRoundStore } from '../../store/roundStore';
+import { useCodingStore } from '../../rounds/codingSync';
 
 const DIAGRAM = 7;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -68,5 +75,59 @@ describe('canReuseOpenDiagram', () => {
     reply = () => json({ current: null, lastFinalized: null, currentVersionId: 1 });
     expect(await canReuseOpenDiagram(DIAGRAM + 1)).toBe(false);
     expect(roundCalls).toBe(0);
+  });
+});
+
+describe('openLibraryDiagram for an assigned coder', () => {
+  const CODING = { ...LOCKED, current: { ...LOCKED.current, isCoder: true } };
+  const SNAPSHOT = {
+    name: 'Episode 4',
+    elements: [{
+      id: 'm1', type: 'support', contributor: 'teacher', content: 'move one', supportType: 'question',
+      category: 'cat-q', subtype: 'kind-q', position: { x: 0, y: 0 }, size: { width: 100, height: 40 },
+    }],
+    connections: [],
+    notes: [{ id: 'n1', text: 'shared', createdAt: '2026-12-01T00:00:00Z' }],
+  };
+  let requests: string[] = [];
+
+  beforeEach(() => {
+    requests = [];
+    useCloudStore.getState().clearCloudTarget();
+    useRoundStore.setState({ context: null, diagramId: null, viewMaster: false, viewReviewRoundId: null });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      requests.push(`${init?.method ?? 'GET'} ${url.replace(/^.*\/api/, '/api')}`);
+      if (url.endsWith(`/diagrams/${DIAGRAM}/round`)) return json(CODING);
+      if (url.endsWith(`/diagrams/${DIAGRAM}/my-codes`)) return json([]);
+      if (url.endsWith(`/api/diagrams/${DIAGRAM}`)) {
+        return json({ id: DIAGRAM, groupId: 1, title: 'Episode 4', currentVersionId: 1, snapshot: SNAPSHOT });
+      }
+      return json({});
+    });
+  });
+
+  afterEach(() => {
+    useCodingStore.getState().stop();
+    vi.restoreAllMocks();
+    useCloudStore.getState().clearCloudTarget();
+  });
+
+  it('lands in the coding copy: every move uncoded, no notes, the coding sync started', async () => {
+    expect(await openLibraryDiagram(DIAGRAM)).toBe(true);
+    const d = useDiagramStore.getState();
+    expect(d.elements.map((e) => (e as { supportType?: string }).supportType)).toEqual(['action']);
+    expect('category' in d.elements[0]).toBe(false);
+    expect(d.notes).toEqual([]);
+    expect(useCodingStore.getState()).toMatchObject({ roundId: 3, diagramId: DIAGRAM });
+    expect(requests).toContain(`GET /api/rounds/3/diagrams/${DIAGRAM}/my-codes`);
+  });
+
+  it('View master opens the master instead and stops the coding copy', async () => {
+    await openLibraryDiagram(DIAGRAM);
+    expect(await openLibraryDiagram(DIAGRAM, { viewMaster: true })).toBe(true);
+    expect((useDiagramStore.getState().elements[0] as { supportType?: string }).supportType).toBe('question');
+    expect(useCodingStore.getState().diagramId).toBeNull();
+    expect(useRoundStore.getState().viewMaster).toBe(true);
   });
 });

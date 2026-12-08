@@ -23,10 +23,12 @@ const openCodebook = () => {
 };
 
 /** The Data view: toolbar, then the grid of component groups (spec §3–§4). */
-export function DataView({ source, permissions }: {
+export function DataView({ source, permissions, transfer = true }: {
   source: DataSource;
   /** The open diagram's edit permissions (its Data view only); absent = everything allowed. */
   permissions?: Permissions;
+  /** Show Export all and Import (not in a coding copy). */
+  transfer?: boolean;
 }) {
   const { inputs, codebook, applyEdits, openElement, reload } = source;
   const [filter, setFilter] = useState<GroupFilter>({});
@@ -218,8 +220,9 @@ export function DataView({ source, permissions }: {
         onImport={() => setImportOpen(true)}
         exporting={exporting}
         transferDisabled={transferDisabled}
+        showTransfer={transfer}
       />
-      {groupId !== null && codebook && (
+      {transfer && groupId !== null && codebook && (
         <ImportDialog
           open={importOpen}
           onClose={() => setImportOpen(false)}
