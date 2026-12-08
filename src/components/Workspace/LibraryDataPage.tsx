@@ -5,10 +5,9 @@ import type { FolderListItem } from '../../api/types';
 import { useLibraryDataSource } from '../../data/sources';
 import { focusElement } from '../../data/focusElement';
 import { useCloudStore } from '../../store/cloudStore';
-import { useRoundStore } from '../../store/roundStore';
 import { useToastStore } from '../../store/toastStore';
 import { DataView } from '../DataView';
-import { openLibraryDiagram } from './openLibraryDiagram';
+import { canReuseOpenDiagram, openLibraryDiagram } from './openLibraryDiagram';
 
 /** The Workspace's Data tab: every diagram in the group, optionally one folder. */
 export function LibraryDataPage({ groupId }: { groupId: number }) {
@@ -50,19 +49,18 @@ export function LibraryDataPage({ groupId }: { groupId: number }) {
     // Leaving the canvas keeps its diagram loaded (← only switches views), and
     // going back restarts the live session, which brings it up to date. So
     // the open diagram is shown again, not refetched over local state.
-    // Not for a diagram in an open round (or one whose round isn't known):
-    // openLibraryDiagram re-checks the round, so an assigned coder lands in
-    // their coding copy.
-    const cloud = useCloudStore.getState();
-    const rounds = useRoundStore.getState();
-    const noOpenRound = rounds.diagramId === diagramId && rounds.context?.current == null;
-    if (cloud.diagramId === diagramId && cloud.preview === null && noOpenRound) {
-      cloud.setView('canvas');
-      cloud.setCanvasMode('diagram');
-      focusElement(elementId, opts);
-      return;
-    }
+    // Not for a diagram in an open round (or one whose round can't be
+    // loaded): openLibraryDiagram re-checks the round, so an assigned coder
+    // lands in their coding copy. The round is reloaded, not read from the
+    // cache: a round may have started while the user was away from the canvas.
     void (async () => {
+      if (await canReuseOpenDiagram(diagramId)) {
+        const cloud = useCloudStore.getState();
+        cloud.setView('canvas');
+        cloud.setCanvasMode('diagram');
+        focusElement(elementId, opts);
+        return;
+      }
       if (await openLibraryDiagram(diagramId)) focusElement(elementId, opts);
     })();
   }, []);

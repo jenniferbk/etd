@@ -331,6 +331,10 @@ export class LiveSession {
     this.schedulePresence();
     // (Re)load chat: messages sent while disconnected arrive here.
     void this.loadChat();
+    // Coding rounds: the cached round context can be stale (a round started
+    // while the canvas was out of view, or 'round' events were missed while
+    // the stream was down), so every hello refreshes it.
+    this.reloadRoundContext();
   }
 
   private async loadChat(): Promise<void> {

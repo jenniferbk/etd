@@ -163,10 +163,11 @@ export function PropertiesPanel() {
     [selectedElement, imageAspect, resizeElement, setElementImageSettings]
   );
 
-  // Handle image paste - must be before early return for hooks rules
+  // Handle image paste - must be before early return for hooks rules.
+  // An image is content: no paste on a locked master or in coding mode.
   useImagePaste({
     onImagePaste: handleImageChange,
-    enabled: !!selectedElement && selectedElement.type === 'argument',
+    enabled: perms.content && !!selectedElement && selectedElement.type === 'argument',
   });
 
   // Calculate dynamic panel height based on element type

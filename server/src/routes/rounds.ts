@@ -259,6 +259,8 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
       writeRoundLog(db, roundId, null, req.user!.id, 'create', { name: parsed.data.name, diagramIds, coderIds });
     });
     if (!ok) return;
+    // Open tabs on these diagrams learn of the new lock at once.
+    for (const id of diagramIds) live.notify(id, 'round', {});
     const round = db.prepare('SELECT * FROM coding_rounds WHERE id = ?').get(roundId) as RoundRow;
     res.json(summaryOf(round));
   });
@@ -303,7 +305,9 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
       }
       writeRoundLog(db, round.id, diagramId, req.user!.id, 'addDiagram', { readded: existing !== undefined });
     }, { diagramId });
-    if (ok) res.status(204).end();
+    if (!ok) return;
+    live.notify(diagramId, 'round', {});
+    res.status(204).end();
   });
 
   router.delete('/rounds/:rid/diagrams/:did', (req, res) => {

@@ -330,6 +330,25 @@ describe('the coding lock', () => {
     expect(await s.next('round')).toEqual({});
   });
 
+  it('creating a round and adding a diagram send a round event to open tabs', async () => {
+    const { app, a, open, ops, free, adminId } = await setup();
+    const s = open(free, 'client-open-0004');
+    await s.next('hello');
+    expect(s.count('round')).toBe(0);
+    const created = await request(app).post('/api/groups/1/rounds').set(a)
+      .send({ name: 'Week 2', diagramIds: [free], coderIds: [adminId] });
+    expect(created.status).toBe(200);
+    expect(await s.next('round')).toEqual({});
+    expect((await ops(free, [contentPatch])).status).toBe(400);
+
+    // Removed, then added back: each change reaches the open tab.
+    const rid2 = created.body.id as number;
+    expect((await request(app).delete(`/api/rounds/${rid2}/diagrams/${free}`).set(a)).status).toBe(204);
+    expect(await s.next('round')).toEqual({});
+    expect((await request(app).post(`/api/rounds/${rid2}/diagrams`).set(a).send({ diagramId: free })).status).toBe(204);
+    expect(await s.next('round')).toEqual({});
+  });
+
   it('removing a diagram from its round sends a round event', async () => {
     const { app, a, open, ops, d1, rid } = await setup();
     const s = open(d1, 'client-open-0003');

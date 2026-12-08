@@ -56,3 +56,23 @@ export async function openLibraryDiagram(id: number): Promise<boolean> {
     return false;
   }
 }
+
+/** Whether a library diagram that is already on the canvas can simply be
+ *  shown again (no refetch over local state): only when it is not being
+ *  previewed and a freshly loaded round context shows no open round. The
+ *  cached context can be stale (a round may have started while the user was
+ *  elsewhere), so it is reloaded here; a context that can't be loaded means
+ *  "no", and the caller goes through openLibraryDiagram, which re-checks. */
+export async function canReuseOpenDiagram(id: number): Promise<boolean> {
+  const cloud = useCloudStore.getState();
+  if (cloud.diagramId !== id || cloud.preview !== null) return false;
+  let context;
+  try {
+    context = await useRoundStore.getState().loadContext(id);
+  } catch {
+    return false;
+  }
+  if (context?.current != null) return false;
+  const after = useCloudStore.getState();
+  return after.diagramId === id && after.preview === null;
+}

@@ -95,6 +95,8 @@ describe('LiveSession — lock refusals', () => {
     s.start();
     await vi.waitFor(() => expect(s.isConnected).toBe(true));
     expect(useDiagramStore.getState().elements[0]?.content).toBe('What do you notice?');
+    // Every hello refreshes the round context (it may be stale).
+    await vi.waitFor(() => expect(roundCalls).toBe(1));
     return s;
   }
 
@@ -112,7 +114,7 @@ describe('LiveSession — lock refusals', () => {
     expect(session.isConnected).toBe(true);
     expect(opsCalls).toBe(1);
     // The refusal means this tab's round context is stale: it is reloaded.
-    await vi.waitFor(() => expect(roundCalls).toBe(1));
+    await vi.waitFor(() => expect(roundCalls).toBe(2));
 
     // Nothing is resent: the dropped batch is gone for good.
     await new Promise((r) => setTimeout(r, 300));
@@ -124,12 +126,28 @@ describe('LiveSession — lock refusals', () => {
     const onReviewEvent = vi.fn();
     useRoundStore.setState({ onReviewEvent });
 
+    useRoundStore.setState({ context: null, diagramId: null });
     push!('round', {});
-    await vi.waitFor(() => expect(roundCalls).toBe(1));
+    await vi.waitFor(() => expect(roundCalls).toBe(2));
     await vi.waitFor(() => expect(useRoundStore.getState().context?.current?.roundName).toBe('Week 1'));
     expect(useRoundStore.getState().diagramId).toBe(DIAGRAM);
 
     push!('review', { moveId: 'm1' });
     expect(onReviewEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it('reloads the round context on every hello, so a reconnect catches missed round events', async () => {
+    // A tab whose cached context says "no round" (it started while the
+    // canvas was out of view, or the stream was down when it changed).
+    useRoundStore.setState({ context: null, diagramId: DIAGRAM });
+    session = await joined();
+    await vi.waitFor(() => expect(useRoundStore.getState().context?.current?.locked).toBe(true));
+
+    // A reconnect: the server sends hello again on the new stream.
+    useRoundStore.setState({ context: null, diagramId: DIAGRAM });
+    push!('hello', { doc: HELLO_DOC, you: { color: '#123456' }, persistedSeq: 0, currentVersionId: 1, seq: 0 });
+    await vi.waitFor(() => expect(roundCalls).toBe(2));
+    await vi.waitFor(() => expect(useRoundStore.getState().context?.current?.roundName).toBe('Week 1'));
+    expect(session.isConnected).toBe(true);
   });
 });
