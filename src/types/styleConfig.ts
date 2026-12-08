@@ -24,8 +24,11 @@ export interface Subtype {
   // v1.8+. Absent on files saved before v1.8; see applySubtypeStyleMigration.
   style?: SubtypeStyle;
   // Mirrored from the group codebook (Task 4). Absent on older files.
+  // The kind's category id is NOT kept here: tabs on the pre-1.11 bundle
+  // rebuild subtypes without it, and live collaboration between an old and a
+  // new tab would rewrite styleConfig back and forth. It lives on
+  // StyleCategory.kindIds instead, which old tabs carry through untouched.
   category?: string;
-  categoryId?: string;
   retired?: boolean;
 }
 
@@ -35,6 +38,9 @@ export interface StyleCategory {
   label: string;
   type: 'question' | 'other';
   retired?: true;
+  // Ids of the kinds in this category (merged kinds follow their final kind).
+  // Mirror only; left out when the category has no kinds.
+  kindIds?: string[];
 }
 
 // Deprecated alias — kept so existing imports keep compiling during the transition.

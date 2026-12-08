@@ -103,9 +103,10 @@ export function codebookRoutes(db: Db): Router {
   type CategoryRef = { id: string; label: string } | { code: number; error: string };
   // The category a kind of `type` should point at: `categoryId` if given (it
   // must exist and be of that type), else the category with that label,
-  // created if missing.
+  // created if missing. A category created here is logged as `addCategory`
+  // by `userId`, in the caller's transaction.
   const resolveCategory = (
-    groupId: number, type: 'question' | 'other', ref: { category?: string; categoryId?: string },
+    groupId: number, userId: number, type: 'question' | 'other', ref: { category?: string; categoryId?: string },
   ): CategoryRef => {
     if (ref.categoryId !== undefined) {
       const cat = getCategory(groupId, ref.categoryId);
@@ -113,7 +114,8 @@ export function codebookRoutes(db: Db): Router {
       if (cat.type !== type) return { code: 400, error: 'category type does not match kind type' };
       return { id: cat.id, label: cat.label };
     }
-    const id = ensureCategory(db, groupId, type, ref.category!);
+    const id = ensureCategory(db, groupId, type, ref.category!,
+      (cat) => writeLog(db, groupId, userId, 'addCategory', cat.id, null, cat));
     return { id, label: getCategory(groupId, id)!.label };
   };
   const isError = (r: CategoryRef): r is { code: number; error: string } => 'error' in r;
@@ -148,7 +150,7 @@ export function codebookRoutes(db: Db): Router {
         if (db.prepare('SELECT 1 FROM codebook_kinds WHERE group_id = ?').get(groupId)) return false;
         const ins = db.prepare('INSERT INTO codebook_kinds (group_id, id, label, category, category_id, type, position) VALUES (?, ?, ?, ?, ?, ?, ?)');
         kinds.forEach((k, i) => {
-          const cat = resolveCategory(groupId, k.type, k);
+          const cat = resolveCategory(groupId, req.user!.id, k.type, k);
           if (isError(cat)) throw new Abort(cat.code, cat.error);
           ins.run(groupId, k.id, k.label, cat.label, cat.id, k.type, i);
         });
@@ -173,7 +175,7 @@ export function codebookRoutes(db: Db): Router {
     const result = db.transaction((): CodebookKind | 'dup-id' | 'dup-label' | { code: number; error: string } => {
       if (db.prepare('SELECT 1 FROM codebook_kinds WHERE group_id = ? AND id = ?').get(groupId, id)) return 'dup-id';
       if (labelTaken(groupId, b.label)) return 'dup-label';
-      const cat = resolveCategory(groupId, b.type, b);
+      const cat = resolveCategory(groupId, req.user!.id, b.type, b);
       if (isError(cat)) return cat;
       const pos = (db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS p FROM codebook_kinds WHERE group_id = ?').get(groupId) as { p: number }).p;
       db.prepare('INSERT INTO codebook_kinds (group_id, id, label, category, category_id, type, position) VALUES (?, ?, ?, ?, ?, ?, ?)')
@@ -204,8 +206,8 @@ export function codebookRoutes(db: Db): Router {
       // No category in the body: keep the current one, or, when the type
       // changes, move to the same-label category of the new type.
       let cat: CategoryRef = { id: before.categoryId, label: before.category };
-      if (b.categoryId !== undefined || b.category !== undefined) cat = resolveCategory(groupId, type, b);
-      else if (type !== before.type) cat = resolveCategory(groupId, type, { category: before.category });
+      if (b.categoryId !== undefined || b.category !== undefined) cat = resolveCategory(groupId, req.user!.id, type, b);
+      else if (type !== before.type) cat = resolveCategory(groupId, req.user!.id, type, { category: before.category });
       if (isError(cat)) return cat;
       db.prepare('UPDATE codebook_kinds SET label = ?, category = ?, category_id = ?, type = ?, status = ? WHERE group_id = ? AND id = ?')
         .run(b.label ?? before.label, cat.label, cat.id, type, b.status ?? before.status, groupId, kindId);

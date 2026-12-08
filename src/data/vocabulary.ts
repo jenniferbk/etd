@@ -17,15 +17,25 @@ const KIND_TYPES: readonly KindType[] = ['question', 'other'];
 const NONE: PickerOption = { value: '', label: '—' };
 
 export function vocabularyFromStyleConfig(sc: StyleConfig): Vocabulary {
+  // The kind → category link is mirrored on categories[*].kindIds.
+  const categoryOf = new Map<string, string>();
+  const categories: StyleCategory[] = [];
+  for (const c of sc.categories ?? []) {
+    for (const id of c.kindIds ?? []) categoryOf.set(id, c.id);
+    const out: StyleCategory = { id: c.id, label: c.label, type: c.type };
+    if (c.retired) out.retired = true;
+    categories.push(out);
+  }
   const kinds: VocabKind[] = [];
   for (const type of KIND_TYPES) {
     for (const s of sc.subtypes?.[type] ?? []) {
       const k: VocabKind = { id: s.id, label: s.label, type, retired: s.retired === true };
-      if (s.categoryId) k.categoryId = s.categoryId;
+      const categoryId = categoryOf.get(s.id);
+      if (categoryId) k.categoryId = categoryId;
       kinds.push(k);
     }
   }
-  return { categories: sc.categories ?? [], kinds };
+  return { categories, kinds };
 }
 
 /** Same shape the styleConfig mirror writes: merged kinds take their final

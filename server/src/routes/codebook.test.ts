@@ -244,6 +244,102 @@ describe('codebook', () => {
       expect((await add({ label: 'No category', type: 'other' })).status).toBe(400);
     });
 
+    // The request a tab on the pre-categories bundle sends when it edits a kind's category.
+    it('old-tab PATCH kind with a new category label creates the category; the response keeps the label', async () => {
+      const { app, adminToken } = await makeTestServer();
+      await init(app, adminToken);
+      const p = await request(app).patch(cb('/kinds/b')).set(auth(adminToken)).send({ category: 'Brand new' });
+      expect(p.status).toBe(200);
+      expect(p.body).toMatchObject({ id: 'b', type: 'question', category: 'Brand new', categoryId: expect.any(String) });
+      const got = await request(app).get(cb()).set(auth(adminToken));
+      const made = got.body.categories.find((c: { label: string }) => c.label === 'Brand new');
+      expect(made).toMatchObject({ id: p.body.categoryId, type: 'question', status: 'active', position: 2 });
+      expect(got.body.kinds.find((k: { id: string }) => k.id === 'b')).toMatchObject({ category: 'Brand new', categoryId: made.id });
+      // Kind c stays in Cat 2.
+      expect(got.body.kinds.find((k: { id: string }) => k.id === 'c').category).toBe('Cat 2');
+    });
+
+    it('old-tab PATCH kind with an existing same-type category label reuses its id (ignoring case); another type\'s is not reused', async () => {
+      const { app, adminToken } = await makeTestServer();
+      await init(app, adminToken);
+      const probing = await request(app).post(cb('/categories')).set(auth(adminToken)).send({ label: 'Probing', type: 'question' });
+      const p = await request(app).patch(cb('/kinds/b')).set(auth(adminToken)).send({ category: 'probing' });
+      expect(p.status).toBe(200);
+      expect(p.body).toMatchObject({ id: 'b', categoryId: probing.body.id, category: 'Probing' });
+      // 'Cat 1' is an Other category; a Question kind gets a Question 'Cat 1' of its own.
+      const cat1Other = (await request(app).get(cb()).set(auth(adminToken))).body.categories
+        .find((c: { label: string; type: string }) => c.label === 'Cat 1' && c.type === 'other');
+      const q = await request(app).patch(cb('/kinds/c')).set(auth(adminToken)).send({ category: 'Cat 1' });
+      expect(q.status).toBe(200);
+      expect(q.body.category).toBe('Cat 1');
+      expect(q.body.categoryId).not.toBe(cat1Other.id);
+      const got = await request(app).get(cb()).set(auth(adminToken));
+      expect(got.body.categories.filter((c: { label: string }) => c.label.toLowerCase() === 'probing')).toHaveLength(1);
+    });
+
+    describe('categories created along the way are logged as addCategory', () => {
+      const addCategoryRows = async (app: import('express').Express, token: string) =>
+        ((await request(app).get(cb('/log')).set(auth(token))).body.entries as {
+          action: string; user: string; kindId: string; before: unknown; after: { id: string; label: string; type: string };
+        }[]).filter((e) => e.action === 'addCategory');
+
+      it('init: one row per category it creates, by the user', async () => {
+        const { app, adminToken } = await makeTestServer();
+        await init(app, adminToken);
+        const got = await request(app).get(cb()).set(auth(adminToken));
+        const rows = await addCategoryRows(app, adminToken);
+        expect(rows.map((r) => [r.after.label, r.after.type]).sort()).toEqual([['Cat 1', 'other'], ['Cat 2', 'question']]);
+        for (const r of rows) {
+          expect(r.before).toBeNull();
+          expect(r.kindId).toBe(r.after.id);
+          expect(r.after).toEqual(got.body.categories.find((c: { id: string }) => c.id === r.kindId));
+        }
+        expect(new Set(rows.map((r) => r.user)).size).toBe(1);
+        expect(rows[0].user).not.toBe('seed');
+      });
+
+      it('POST /kinds and PATCH /kinds by label log only a category they create', async () => {
+        const { app, adminToken } = await makeTestServer();
+        await init(app, adminToken);
+        const start = (await addCategoryRows(app, adminToken)).length;
+        await request(app).post(cb('/kinds')).set(auth(adminToken)).send({ label: 'Tells', category: 'Directing', type: 'other' });
+        await request(app).post(cb('/kinds')).set(auth(adminToken)).send({ label: 'Instructs', category: 'directing', type: 'other' });
+        await request(app).patch(cb('/kinds/b')).set(auth(adminToken)).send({ category: 'Cat 2' }); // existing
+        await request(app).patch(cb('/kinds/c')).set(auth(adminToken)).send({ category: 'Brand new' });
+        const rows = await addCategoryRows(app, adminToken);
+        expect(rows.slice(0, rows.length - start).map((r) => [r.after.label, r.after.type]))
+          .toEqual([['Brand new', 'question'], ['Directing', 'other']]);
+      });
+
+      it('a kind type move that creates the same-label category logs it', async () => {
+        const { app, adminToken } = await makeTestServer();
+        await init(app, adminToken);
+        const p = await request(app).patch(cb('/kinds/b')).set(auth(adminToken)).send({ type: 'other' });
+        expect(p.status).toBe(200);
+        const rows = await addCategoryRows(app, adminToken);
+        expect(rows[0]).toMatchObject({ kindId: p.body.categoryId, after: { label: 'Cat 2', type: 'other' } });
+        // Moving c too reuses that category: no new row.
+        await request(app).patch(cb('/kinds/c')).set(auth(adminToken)).send({ type: 'other' });
+        expect(await addCategoryRows(app, adminToken)).toHaveLength(rows.length);
+      });
+
+      it('the seed logs the categories it creates (user seed), and a re-run logs nothing', async () => {
+        const { app, adminToken, db } = await makeTestServer();
+        await init(app, adminToken);
+        const start = (await addCategoryRows(app, adminToken)).length;
+        const seed = { kinds: [
+          { id: 'a', label: 'Restates', category: 'Showing', type: 'other' as const },
+          { id: 'b', label: 'Recall', category: 'Cat 2', type: 'question' as const },
+        ] };
+        seedCodebook(db, 1, seed);
+        const rows = await addCategoryRows(app, adminToken);
+        expect(rows).toHaveLength(start + 1);
+        expect(rows[0]).toMatchObject({ user: 'seed', after: { label: 'Showing', type: 'other' } });
+        seedCodebook(db, 1, seed);
+        expect(await addCategoryRows(app, adminToken)).toHaveLength(start + 1);
+      });
+    });
+
     it('PATCH kind type without category moves it to the same-label category of the new type', async () => {
       const { app, adminToken } = await makeTestServer();
       await init(app, adminToken);

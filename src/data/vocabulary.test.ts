@@ -6,6 +6,7 @@ import {
 import type { Vocabulary } from './vocabulary';
 import type { Codebook } from './types';
 import type { StyleConfig } from '../types/styleConfig';
+import { mirrorIntoStyleConfig } from './codebook';
 
 // Two question categories, one other category; kinds in each, plus a retired
 // kind, a kind with no category, and a retired category.
@@ -162,10 +163,10 @@ describe('vocabulary sources', () => {
       argumentTypes: {}, supportTypes: {},
       subtypes: {
         action: [{ id: 'a', label: 'A' }],
-        question: [{ id: 'q1', label: 'Q One', categoryId: 'c1', category: 'Cat One' }],
+        question: [{ id: 'q1', label: 'Q One', category: 'Cat One' }],
         other: [{ id: 'o1', label: 'O One', retired: true }],
       },
-      categories: [{ id: 'c1', label: 'Cat One', type: 'question' }],
+      categories: [{ id: 'c1', label: 'Cat One', type: 'question', kindIds: ['q1'] }],
     } as unknown as StyleConfig;
     expect(vocabularyFromStyleConfig(sc)).toEqual({
       categories: [{ id: 'c1', label: 'Cat One', type: 'question' }],
@@ -174,6 +175,27 @@ describe('vocabulary sources', () => {
         { id: 'o1', label: 'O One', type: 'other', retired: true },
       ],
     });
+  });
+
+  it('vocabularyFromStyleConfig of the codebook mirror equals vocabularyFromCodebook', () => {
+    const cb: Codebook = {
+      groupId: 1,
+      categories: [
+        { id: 'c1', label: 'One', type: 'question', status: 'active', position: 0 },
+        { id: 'c2', label: 'Two', type: 'other', status: 'retired', position: 1 },
+      ],
+      kinds: [
+        { id: 'k1', label: 'K1', category: 'One', categoryId: 'c1', type: 'question', status: 'retired', mergedInto: 'k2', position: 0 },
+        { id: 'k2', label: 'K2', category: 'One', categoryId: 'c1', type: 'question', status: 'active', position: 1 },
+        { id: 'o1', label: 'O1', category: 'Two', categoryId: 'c2', type: 'other', status: 'active', position: 2 },
+      ],
+    };
+    const empty = { argumentTypes: {}, supportTypes: {}, subtypes: { action: [], question: [], other: [] } } as unknown as StyleConfig;
+    const fromMirror = vocabularyFromStyleConfig(mirrorIntoStyleConfig(empty, cb));
+    const fromCodebook = vocabularyFromCodebook(cb);
+    expect(fromMirror.categories).toEqual(fromCodebook.categories);
+    const byId = (v: typeof fromMirror) => [...v.kinds].sort((a, b) => a.id.localeCompare(b.id));
+    expect(byId(fromMirror)).toEqual(byId(fromCodebook));
   });
 
   it('vocabularyFromCodebook orders by position and treats merged kinds as retired', () => {

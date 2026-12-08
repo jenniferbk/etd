@@ -75,7 +75,7 @@ function mirrorList(existing: Subtype[], cb: Codebook, type: KindType): Subtype[
     .sort((a, b) => a.position - b.position)
     .map((k) => {
       const final = resolveKind(cb, k.id);
-      const out: Subtype = { id: k.id, label: final.label, category: final.category, categoryId: final.categoryId };
+      const out: Subtype = { id: k.id, label: final.label, category: final.category };
       const style = styles.get(k.id);
       if (style !== undefined) out.style = style;
       if (k.status === 'retired' || k.mergedInto !== undefined) out.retired = true;
@@ -85,16 +85,28 @@ function mirrorList(existing: Subtype[], cb: Codebook, type: KindType): Subtype[
 }
 
 function mirrorCategories(cb: Codebook): StyleCategory[] {
+  // Kind → category links go here, not on subtypes[*]: see Subtype in types/styleConfig.
+  const kindIds = new Map<string, string[]>();
+  for (const k of [...cb.kinds].sort((a, b) => a.position - b.position)) {
+    const catId = resolveKind(cb, k.id).categoryId;
+    if (!catId) continue;
+    const list = kindIds.get(catId);
+    if (list) list.push(k.id);
+    else kindIds.set(catId, [k.id]);
+  }
   return [...cb.categories]
     .sort((a, b) => a.position - b.position)
     .map((c) => {
       const out: StyleCategory = { id: c.id, label: c.label, type: c.type };
       if (c.status === 'retired') out.retired = true;
+      const ids = kindIds.get(c.id);
+      if (ids) out.kindIds = ids;
       return out;
     });
 }
 
-/** Rebuilds question/other subtypes and the category list from the codebook,
+/** Rebuilds question/other subtypes and the category list (with each
+ *  category's kind ids) from the codebook,
  *  keeping subtypes the codebook doesn't know yet; `action` is untouched.
  *  Returns the same object when nothing changed. */
 export function mirrorIntoStyleConfig(sc: StyleConfig, cb: Codebook): StyleConfig {

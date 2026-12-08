@@ -392,7 +392,11 @@ describe('xlsx import', () => {
     });
     const plan = planImport(await readExportWorkbook(recoded), currentOf(fresh()), cb);
     expect(plan.conflicts).toEqual([]);
-    expect(plan.changes.map((c) => c.edit)).toEqual([{ kind: 'moveKind', moveId: 'qm1', kindId: null }]);
+    // The Category cell was left alone, so the move keeps the category it shows
+    // today: the surviving kind's.
+    expect(plan.changes.map((c) => c.edit)).toEqual([
+      { kind: 'moveKind', moveId: 'qm1', kindId: null, categoryId: 'question:Requesting justification' },
+    ]);
   });
 
   it('episode fields conflict when the diagram changed them, including a Clip stored over the suggestion', async () => {
@@ -479,6 +483,50 @@ describe('xlsx import', () => {
     expect(plan.changes.map((c) => c.edit)).toEqual([
       { kind: 'moveKind', moveId: 'qm1', kindId: 'kq2', categoryId: 'question:Requesting justification' },
     ]);
+  });
+
+  it('kind blanked alone keeps the category the row shows', async () => {
+    // qm1 was coded before categories were stored: a kind, no category on the move.
+    // qa carries a stale stored category; the kind's category is the one shown.
+    const b = docB();
+    b.elements.find((e) => e.id === 'qa')!.category = 'question:Requesting clarification';
+    const docs = (): [number, LiveDoc][] => [[1, docA()], [2, structuredClone(b)]];
+    const buf = await editSheet(await exportOf(docs()), (ws) => {
+      const qm1 = rowWhere(ws, 'move_id_question', 'qm1');
+      expect(ws.getCell(qm1, col('question_category')).value).toBe('Requesting clarification');
+      ws.getCell(qm1, col('question_kind')).value = '';
+      ws.getCell(rowWhere(ws, 'move_id_question', 'qa'), col('question_kind')).value = '';
+    });
+    const plan = planImport(await readExportWorkbook(buf), currentOf(docs()), makeCb());
+    expect(plan.skipped).toEqual([]);
+    expect(plan.conflicts).toEqual([]);
+    expect(plan.changes.map((c) => [c.diagramId, c.edit])).toEqual(expect.arrayContaining([
+      [1, { kind: 'moveKind', moveId: 'qm1', kindId: null, categoryId: 'question:Requesting clarification' }],
+      [2, { kind: 'moveKind', moveId: 'qa', kindId: null, categoryId: 'question:Requesting justification' }],
+    ]));
+    expect(plan.changes).toHaveLength(2);
+    const a = applyOps(docA(), editsToOps(planToEdits(plan, () => 'diagram').get(1)!, docA()));
+    const qm1 = a.elements.find((e) => e.id === 'qm1')!;
+    expect(qm1.category).toBe('question:Requesting clarification');
+    expect(qm1.subtype ?? null).toBeNull();
+    const bAfter = applyOps(structuredClone(b), editsToOps(planToEdits(plan, () => 'diagram').get(2)!, structuredClone(b)));
+    const qa = bAfter.elements.find((e) => e.id === 'qa')!;
+    expect(qa.category).toBe('question:Requesting justification');
+    expect(qa.subtype ?? null).toBeNull();
+  });
+
+  it('kind and category both blanked → no category and no kind', async () => {
+    const buf = await editSheet(await exportOf(fresh()), (ws) => {
+      const qm1 = rowWhere(ws, 'move_id_question', 'qm1');
+      ws.getCell(qm1, col('question_category')).value = '';
+      ws.getCell(qm1, col('question_kind')).value = '';
+    });
+    const plan = planImport(await readExportWorkbook(buf), currentOf(fresh()), makeCb());
+    expect(plan.skipped).toEqual([]);
+    const after = applyOps(docA(), editsToOps(planToEdits(plan, () => 'diagram').get(1)!, docA()));
+    const qm1 = after.elements.find((e) => e.id === 'qm1')!;
+    expect(qm1.category ?? null).toBeNull();
+    expect(qm1.subtype ?? null).toBeNull();
   });
 
   it('category change alone → moveCategory, clearing a kind outside it', async () => {

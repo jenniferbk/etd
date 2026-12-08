@@ -41,7 +41,8 @@ export function seedLabelCollisions(db: Db, groupId: number, seed: Seed): { labe
 
 // Upsert by id: insert missing kinds, update label/category/type of existing
 // ones, log one `seed` entry per change (user NULL). A kind's category is
-// found by label within its type (ignoring case) or created. Never deletes. Throws,
+// found by label within its type (ignoring case) or created (and logged as an
+// `addCategory`, user NULL). Never deletes. Throws,
 // changing nothing, when a seed label would collide with another unmerged kind.
 export function seedCodebook(db: Db, groupId: number, seed: Seed): SeedSummary {
   return db.transaction((): SeedSummary => {
@@ -59,7 +60,8 @@ export function seedCodebook(db: Db, groupId: number, seed: Seed): SeedSummary {
     const categoryLabel = db.prepare('SELECT label FROM codebook_categories WHERE group_id = ? AND id = ?');
     for (const k of seed.kinds) {
       const before = get.get(groupId, k.id) as Row | undefined;
-      const categoryId = ensureCategory(db, groupId, k.type, k.category);
+      const categoryId = ensureCategory(db, groupId, k.type, k.category,
+        (cat) => writeLog(db, groupId, null, 'addCategory', cat.id, null, cat));
       const category = (categoryLabel.get(groupId, categoryId) as { label: string }).label;
       if (!before) {
         const pos = (db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS p FROM codebook_kinds WHERE group_id = ?').get(groupId) as { p: number }).p;

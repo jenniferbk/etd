@@ -481,8 +481,14 @@ export function planImport(read: ReadWorkbook, current: Map<number, LiveDoc | nu
       const curId = storedKind(el) ? resolveKind(cb, storedKind(el)).id : '';
       const retyping = type !== cur; // the retype clears the kind, so it must be set again
       if (!retyping && (kindId ?? '') === curId) continue;
-      // A kind carries its category, as in the pickers.
-      const edit: CellEdit = { kind: 'moveKind', moveId: t.moveId, kindId, ...(kindCategoryId ? { categoryId: kindCategoryId } : {}) };
+      // A kind carries its category, as in the pickers. A Kind blanked on a row
+      // whose Category was left alone keeps the category the row shows (the
+      // kind's, for moves coded before categories were stored), as the grid does.
+      let carried: { categoryId?: string | null } = kindCategoryId ? { categoryId: kindCategoryId } : {};
+      if (kindId === null && !cat && !retyping) {
+        carried = { categoryId: shownCategory(storedKind(el), typeof el.category === 'string' ? el.category : '') || null };
+      }
+      const edit: CellEdit = { kind: 'moveKind', moveId: t.moveId, kindId, ...carried };
       const label = kindId === null ? '(blank)' : `“${resolveKind(cb, kindId).label}”`;
       const describe = `${diagramName(d)} · move ${moveName(el, t.moveId)} → Kind ${label}`;
       const extra = dependsOn ? { dependsOn } : {};

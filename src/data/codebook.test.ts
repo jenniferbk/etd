@@ -51,7 +51,7 @@ describe('codebook', () => {
     ]);
     const sc = emptySc([], [{ id: 'displays', label: 'Displays', style: { borderShape: 'ellipse' } }]);
     const out = mirrorIntoStyleConfig(sc, c);
-    expect(out.subtypes.other[0]).toEqual({ id: 'displays', label: 'Displays', category: 'k', categoryId: 'cat-id', style: { borderShape: 'ellipse' } });
+    expect(out.subtypes.other[0]).toEqual({ id: 'displays', label: 'Displays', category: 'k', style: { borderShape: 'ellipse' } });
     expect(out.subtypes.other[1].retired).toBe(true);
     expect(out.subtypes.other[2]).toMatchObject({ id: 'merged', label: 'Displays', retired: true });
     expect(out.subtypes.action).toBe(sc.subtypes.action);
@@ -69,7 +69,7 @@ describe('codebook', () => {
     const otherCustom = { id: 'oc', label: 'Other custom' };
     const sc = emptySc([{ id: 'q1', label: 'old' }, custom], [otherCustom]);
     const out = mirrorIntoStyleConfig(sc, c);
-    expect(out.subtypes.question).toEqual([{ id: 'q1', label: 'Q1', category: 'k', categoryId: 'cat-id' }, custom]);
+    expect(out.subtypes.question).toEqual([{ id: 'q1', label: 'Q1', category: 'k' }, custom]);
     expect(out.subtypes.other).toEqual([otherCustom]);
     expect(mirrorIntoStyleConfig(out, c)).toBe(out);
   });
@@ -166,18 +166,19 @@ describe('codebook', () => {
       expect(findCategoryByLabel(c, 'displays', 'other')?.id).toBe('disp');
     });
 
-    it('mirrorIntoStyleConfig writes categories and subtype categoryId, and returns the same object when unchanged', () => {
+    it('mirrorIntoStyleConfig writes categories with their kind ids (not on subtypes), and returns the same object when unchanged', () => {
       const c = cb(kinds, cats);
       const out = mirrorIntoStyleConfig(emptySc(), c);
       expect(out.categories).toEqual([
-        { id: 'probe', label: 'Probe', type: 'question' },
-        { id: 'elicit', label: 'Elicit', type: 'question' },
+        { id: 'probe', label: 'Probe', type: 'question', kindIds: ['why'] },
+        { id: 'elicit', label: 'Elicit', type: 'question', kindIds: ['what'] },
         { id: 'old', label: 'Old', type: 'question', retired: true },
         { id: 'disp', label: 'Displays', type: 'other' },
       ]);
+      // Subtypes keep the pre-1.11 shape, so an old tab's mirror agrees with ours.
       expect(out.subtypes.question).toEqual([
-        { id: 'why', label: 'Why', category: 'Probe', categoryId: 'probe' },
-        { id: 'what', label: 'What', category: 'Elicit', categoryId: 'elicit' },
+        { id: 'why', label: 'Why', category: 'Probe' },
+        { id: 'what', label: 'What', category: 'Elicit' },
       ]);
       expect(mirrorIntoStyleConfig(out, c)).toBe(out);
       // A category rename alone is a change.
@@ -185,6 +186,22 @@ describe('codebook', () => {
       const next = mirrorIntoStyleConfig(out, renamed);
       expect(next).not.toBe(out);
       expect(next.categories?.find((x) => x.id === 'disp')?.label).toBe('Shows');
+    });
+
+    it('mirrorIntoStyleConfig lists a merged kind under its final kind\'s category', () => {
+      const c = cb([...kinds, kind({ id: 'how', label: 'How', category: 'Old', categoryId: 'old', status: 'retired', mergedInto: 'what' })], cats);
+      const out = mirrorIntoStyleConfig(emptySc(), c);
+      expect(out.categories?.find((x) => x.id === 'elicit')?.kindIds).toEqual(['what', 'how']);
+      expect(out.categories?.find((x) => x.id === 'old')?.kindIds).toBeUndefined();
+    });
+
+    it('moving a kind to another category is a change to the category list', () => {
+      const out = mirrorIntoStyleConfig(emptySc(), cb(kinds, cats));
+      const moved = kinds.map((k) => (k.id === 'why' ? { ...k, category: 'Elicit', categoryId: 'elicit' } : k));
+      const next = mirrorIntoStyleConfig(out, cb(moved, cats));
+      expect(next).not.toBe(out);
+      expect(next.categories?.find((x) => x.id === 'elicit')?.kindIds).toEqual(['why', 'what']);
+      expect(next.categories?.find((x) => x.id === 'probe')?.kindIds).toBeUndefined();
     });
   });
 
