@@ -10,6 +10,7 @@ import {
 import type { GroupMember } from '../../api/types';
 import { useRoundStore } from '../../store/roundStore';
 import { useToastStore } from '../../store/toastStore';
+import { downloadRoundExport } from '../../rounds/roundExport';
 import { confirmAsync } from '../../store/confirmStore';
 import { theme } from '../../utils/theme';
 import { relativeTime } from '../../utils/relativeTime';
@@ -29,6 +30,8 @@ interface RoundDetailProps {
 }
 
 const isOpen = (d: RoundDiagram) => d.state === 'coding' || d.state === 'review';
+/** The export covers diagrams whose review has started or that are finalized. */
+const isExportable = (d: RoundDiagram) => d.state === 'review' || d.state === 'finalized';
 
 /** A round's progress page: one row per diagram with its state and each
  *  coder's progress (never their codes), plus the round's actions. Any
@@ -37,6 +40,7 @@ export function RoundDetail({ groupId, round, onBack, onChanged }: RoundDetailPr
   const [candidates, setCandidates] = useState<RoundCandidate[]>([]);
   const [members, setMembers] = useState<GroupMember[]>([]);
   const [busy, setBusy] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [diagramToAdd, setDiagramToAdd] = useState('');
   const [coderToAdd, setCoderToAdd] = useState('');
@@ -148,6 +152,16 @@ export function RoundDetail({ groupId, round, onBack, onChanged }: RoundDetailPr
     if (await run(() => addRoundCoder(round.id, id))) setCoderToAdd('');
   };
 
+  const handleExport = async () => {
+    setExporting(true);
+    try {
+      await downloadRoundExport(round.id, groupId);
+    } finally {
+      setExporting(false);
+    }
+  };
+  const canExport = round.diagrams.some(isExportable);
+
   const rename = async (name: string) => {
     try {
       await renameRound(round.id, name);
@@ -189,6 +203,15 @@ export function RoundDetail({ groupId, round, onBack, onChanged }: RoundDetailPr
             started{round.createdBy ? ` by ${round.createdBy}` : ''} · {relativeTime(round.createdAt)}
           </p>
         </div>
+        <button
+          onClick={() => void handleExport()}
+          disabled={exporting || !canExport}
+          title={canExport ? undefined : "No diagram's review has started yet"}
+          className="px-3! py-1.5! rounded-lg text-sm font-medium transition-colors disabled:opacity-50"
+          style={secondaryButtonStyle}
+        >
+          {exporting ? 'Exporting…' : 'Export round (.xlsx)'}
+        </button>
         <button
           onClick={() => setRenaming(true)}
           className="px-3! py-1.5! rounded-lg text-sm font-medium transition-colors"

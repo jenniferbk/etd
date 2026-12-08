@@ -11,6 +11,7 @@ import { reviewMoves, reviewSummary } from '../../rounds/agreement';
 import { uncodedList, uncodedMoves } from '../../rounds/coding';
 import { flushCoding, hasUnsavedCodes, useCodingStore, type CodingSaveState } from '../../rounds/codingSync';
 import { finalCodes } from '../../rounds/finalize';
+import { downloadRoundExport } from '../../rounds/roundExport';
 import { useCloudStore } from '../../store/cloudStore';
 import { useCodebookStore } from '../../store/codebookStore';
 import { confirmAsync } from '../../store/confirmStore';
@@ -185,7 +186,20 @@ function ReviewBar({ roundName, open, diagramId, title }: {
   const order = useMemo(() => (review ? disagreementOrder(review.moves, elements) : []), [review, elements]);
   const summary = review ? reviewSummary(review.moves) : null;
   const [busy, setBusy] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const name = roundName ?? review?.review.roundName ?? null;
+  const groupId = useCloudStore((s) => s.groupId);
+
+  // This diagram's rows of the round export (spec §3.9).
+  const handleExport = async () => {
+    if (!review || groupId === null) return;
+    setExporting(true);
+    try {
+      await downloadRoundExport(review.review.roundId, groupId, diagramId);
+    } finally {
+      setExporting(false);
+    }
+  };
 
   // Spec §3.7: never blocked by uncoded moves; the confirmation says how many.
   const handleFinalize = async () => {
@@ -251,6 +265,11 @@ function ReviewBar({ roundName, open, diagramId, title }: {
             Next <ChevronRight size={14} aria-hidden />
           </button>
         </>
+      )}
+      {review && groupId !== null && (
+        <button onClick={() => void handleExport()} disabled={exporting} className={buttonClass} style={secondaryStyle}>
+          {exporting ? 'Exporting…' : 'Export review (.xlsx)'}
+        </button>
       )}
       {open && (
         <button onClick={() => void handleFinalize()} disabled={busy} className={buttonClass} style={secondaryStyle}>
