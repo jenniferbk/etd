@@ -1,13 +1,15 @@
 // Coding rounds: starting and changing rounds, round context for a diagram,
-// My coding, and each coder's private layer with per-diagram Submit. Any group
-// member can do every round action; every action is written to round_log. See
-// the phase 2 plan's shared contract.
+// My coding, each coder's private layer with per-diagram Submit, and review:
+// consensus, finalize, reopen, and the round export data. Any group member can
+// do every round action; every action is written to round_log. See the phase 2
+// plan's shared contract.
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { requireAuth } from '../auth.js';
 import { getRole } from '../access.js';
 import type { Db } from '../db.js';
 import type { LiveRooms } from '../live.js';
+import type { LiveDoc, Op } from '../liveOps.js';
 import { movesOf } from '../rounds/moves.js';
 import {
   codedCount, codesDiagram, currentSnapshot, currentVersionIdOf, diagramState, isOpenState,
@@ -31,6 +33,40 @@ interface MyCodingItem {
 interface LayerCode {
   moveId: string; supportType: SupportType; category: string | null; subtype: string | null; note: string;
   flagged: boolean;
+}
+interface ConsensusRow {
+  moveId: string; supportType: SupportType | null; category: string | null; subtype: string | null;
+  updatedBy: string; updatedAt: string;
+}
+interface ReviewState {
+  roundId: number; roundName: string; diagramId: number; state: 'review' | 'finalized';
+  coders: { userId: number; displayName: string; removed: boolean; submitted: boolean }[];
+  codes: (LayerCode & { userId: number })[];
+  consensus: ConsensusRow[];
+}
+interface RoundExport {
+  round: { id: number; name: string };
+  diagrams: {
+    diagramId: number; title: string; snapshot: LiveDoc; review: ReviewState;
+    orphanCodes: (LayerCode & { userId: number })[];
+  }[];
+}
+
+interface CoderCodeRow {
+  move_id: string; user_id: number; support_type: SupportType; category: string | null; subtype: string | null;
+  note: string; flagged: number;
+}
+
+function layerCodeOf(r: CoderCodeRow): LayerCode & { userId: number } {
+  return {
+    userId: r.user_id,
+    moveId: r.move_id,
+    supportType: r.support_type,
+    category: r.category,
+    subtype: r.subtype,
+    note: r.note,
+    flagged: r.flagged !== 0,
+  };
 }
 
 /** A refusal raised inside a transaction (rolls it back) and sent as JSON. */
@@ -448,9 +484,9 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
   // for a diagram, and submits per diagram. Before a diagram's review starts
   // nobody else, group or site admins included, can read a coder's layer.
 
-  /** The round diagram from :rid/:did when the caller is an active coder of
-   *  the round; else sends 400/403/404. */
-  function layerFor(req: Request, res: Response): { round: RoundRow; rd: RoundDiagramRow } | null {
+  /** The round diagram from :rid/:did when the caller is a member of the
+   *  round's group; else sends 400/403/404. */
+  function roundDiagramFor(req: Request, res: Response): { round: RoundRow; rd: RoundDiagramRow } | null {
     const round = roundForMember(req, res);
     if (!round) return null;
     const diagramId = intParam(req.params.did);
@@ -465,6 +501,15 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
       res.status(404).json({ error: 'diagram is not in this round', diagramId });
       return null;
     }
+    return { round, rd };
+  }
+
+  /** The round diagram from :rid/:did when the caller is an active coder of
+   *  the round; else sends 400/403/404. */
+  function layerFor(req: Request, res: Response): { round: RoundRow; rd: RoundDiagramRow } | null {
+    const target = roundDiagramFor(req, res);
+    if (!target) return null;
+    const { round, rd } = target;
     const coder = db
       .prepare('SELECT removed_at FROM round_coders WHERE round_id = ? AND user_id = ?')
       .get(round.id, req.user!.id) as Pick<RoundCoderRow, 'removed_at'> | undefined;
@@ -614,6 +659,273 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
       });
     }
     res.json(items);
+  });
+
+  // Review (spec 3.6–3.7): starting review freezes every coder's layer for
+  // the diagram and opens it to every group member; consensus picks are set
+  // per move; finalize writes them into the master as one labeled version;
+  // reopen goes back to review (relocked, layers still frozen).
+
+  /** A diagram's review: its coders (removed ones flagged), every coder's
+   *  codes on moves still in the diagram, the consensus picks, and the codes
+   *  left on moves deleted during an unlock-to-fix (orphanCodes). Only for a
+   *  diagram whose review has started. */
+  function reviewOf(round: RoundRow, rd: RoundDiagramRow, snapshot: unknown):
+    { review: ReviewState; orphanCodes: (LayerCode & { userId: number })[] } {
+    const state = diagramState(rd);
+    if (state !== 'review' && state !== 'finalized') throw new Error('review has not started');
+    const moveIds = new Set(movesOf(snapshot).map((m) => m.id));
+    const rows = db
+      .prepare(
+        `SELECT move_id, user_id, support_type, category, subtype, note, flagged FROM coder_codes
+         WHERE round_id = ? AND diagram_id = ? ORDER BY user_id, move_id`,
+      )
+      .all(round.id, rd.diagram_id) as CoderCodeRow[];
+    const hasCodes = new Set(rows.map((r) => r.user_id));
+    const coders = (db
+      .prepare(
+        `SELECT rc.*, u.display_name AS displayName FROM round_coders rc JOIN users u ON u.id = rc.user_id
+         WHERE rc.round_id = ? ORDER BY u.display_name COLLATE NOCASE, rc.user_id`,
+      )
+      .all(round.id) as (RoundCoderRow & { displayName: string })[])
+      // A coder added after review started is not part of it, unless they
+      // hold codes from before (re-added later): those are kept and shown,
+      // marked removed, like any coder who no longer codes this diagram.
+      .filter((c) => c.added_at <= rd.review_started_at! || hasCodes.has(c.user_id))
+      .map((c) => ({
+        userId: c.user_id,
+        displayName: c.displayName,
+        removed: !codesDiagram(c, rd),
+        submitted: isSubmitted(db, round.id, rd.diagram_id, c.user_id),
+      }));
+    const consensus = (db
+      .prepare(
+        `SELECT cc.move_id, cc.support_type, cc.category, cc.subtype, cc.updated_at, u.display_name AS updatedBy
+         FROM consensus_codes cc LEFT JOIN users u ON u.id = cc.updated_by
+         WHERE cc.round_id = ? AND cc.diagram_id = ? ORDER BY cc.move_id`,
+      )
+      .all(round.id, rd.diagram_id) as {
+        move_id: string; support_type: SupportType | null; category: string | null; subtype: string | null;
+        updated_at: string; updatedBy: string | null;
+      }[])
+      .filter((r) => moveIds.has(r.move_id))
+      .map((r): ConsensusRow => ({
+        moveId: r.move_id,
+        supportType: r.support_type,
+        category: r.category,
+        subtype: r.subtype,
+        updatedBy: r.updatedBy ?? '',
+        updatedAt: r.updated_at,
+      }));
+    return {
+      review: {
+        roundId: round.id,
+        roundName: round.name,
+        diagramId: rd.diagram_id,
+        state,
+        coders,
+        codes: rows.filter((r) => moveIds.has(r.move_id)).map(layerCodeOf),
+        consensus,
+      },
+      orphanCodes: rows.filter((r) => !moveIds.has(r.move_id)).map(layerCodeOf),
+    };
+  }
+
+  router.post('/rounds/:rid/diagrams/:did/review', (req, res) => {
+    const target = roundDiagramFor(req, res);
+    if (!target) return;
+    const { round, rd } = target;
+    const ok = mutate(res, () => {
+      const state = diagramState(rd);
+      if (state === 'removed') {
+        throw new RoundError(409, { error: 'diagram is removed from this round', diagramId: rd.diagram_id });
+      }
+      if (state !== 'coding') {
+        throw new RoundError(409, { error: 'review has already started', diagramId: rd.diagram_id });
+      }
+      db.prepare(
+        `UPDATE round_diagrams SET review_started_at = datetime('now'), review_started_by = ?
+         WHERE round_id = ? AND diagram_id = ?`,
+      ).run(req.user!.id, round.id, rd.diagram_id);
+      writeRoundLog(db, round.id, rd.diagram_id, req.user!.id, 'startReview');
+    });
+    if (!ok) return;
+    live.notify(rd.diagram_id, 'round', {});
+    res.status(204).end();
+  });
+
+  router.get('/rounds/:rid/diagrams/:did/review', (req, res) => {
+    const target = roundDiagramFor(req, res);
+    if (!target) return;
+    const { round, rd } = target;
+    const state = diagramState(rd);
+    // Coding and removed diagrams never expose coders' codes.
+    if (state !== 'review' && state !== 'finalized') {
+      res.status(403).json({ error: 'review has not started' });
+      return;
+    }
+    res.json(reviewOf(round, rd, currentSnapshot(db, live, rd.diagram_id)).review);
+  });
+
+  /** Action, and a blank consensus, carry no category or kind. */
+  const categoryNeedsType = (c: { supportType: SupportType | null; category: string | null; subtype: string | null }) =>
+    (c.supportType !== null && c.supportType !== 'action') || (c.category === null && c.subtype === null);
+  const supportTypeSchema = z.enum(['action', 'question', 'other']);
+  const consensusSchema = z
+    .object({ supportType: supportTypeSchema.nullable(), category: z.string().nullable(), subtype: z.string().nullable() })
+    .refine(categoryNeedsType);
+  const finalizeSchema = z.object({
+    codes: z.array(
+      z.object({
+        moveId: z.string().min(1), supportType: supportTypeSchema, category: z.string().nullable(),
+        subtype: z.string().nullable(),
+      }).refine(categoryNeedsType),
+    ),
+  });
+
+  /** Consensus and finalize need the diagram in review; sends 409 otherwise. */
+  function assertReview(res: Response, rd: RoundDiagramRow): boolean {
+    if (diagramState(rd) === 'review') return true;
+    res.status(409).json({ error: 'diagram is not in review', diagramId: rd.diagram_id });
+    return false;
+  }
+
+  // Last change wins (spec 3.6); every change is logged with before/after.
+  router.put('/rounds/:rid/diagrams/:did/consensus/:moveId', (req, res) => {
+    const target = roundDiagramFor(req, res);
+    if (!target) return;
+    const { round, rd } = target;
+    if (!assertReview(res, rd)) return;
+    const parsed = consensusSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'invalid request' });
+      return;
+    }
+    const moveId = req.params.moveId;
+    if (!movesOf(currentSnapshot(db, live, rd.diagram_id)).some((m) => m.id === moveId)) {
+      res.status(404).json({ error: 'no such responsive move' });
+      return;
+    }
+    const after = parsed.data;
+    db.transaction(() => {
+      const prev = db
+        .prepare(
+          `SELECT support_type AS supportType, category, subtype FROM consensus_codes
+           WHERE round_id = ? AND diagram_id = ? AND move_id = ?`,
+        )
+        .get(round.id, rd.diagram_id, moveId) as
+        | { supportType: SupportType | null; category: string | null; subtype: string | null } | undefined;
+      upsertConsensus(round.id, rd.diagram_id, moveId, after, req.user!.id);
+      writeRoundLog(db, round.id, rd.diagram_id, req.user!.id, 'consensus', {
+        moveId, before: prev ?? null,
+        after: { supportType: after.supportType, category: after.category, subtype: after.subtype },
+      });
+    })();
+    live.notify(rd.diagram_id, 'review', { moveId });
+    res.status(204).end();
+  });
+
+  function upsertConsensus(
+    roundId: number, diagramId: number, moveId: string,
+    c: { supportType: SupportType | null; category: string | null; subtype: string | null }, userId: number,
+  ): void {
+    db.prepare(
+      `INSERT INTO consensus_codes (round_id, diagram_id, move_id, support_type, category, subtype, updated_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (round_id, diagram_id, move_id) DO UPDATE SET
+         support_type = excluded.support_type, category = excluded.category, subtype = excluded.subtype,
+         updated_by = excluded.updated_by, updated_at = datetime('now')`,
+    ).run(roundId, diagramId, moveId, c.supportType, c.category, c.subtype, userId);
+  }
+
+  // Finalize: the client resolves every move's final code (consensus, else
+  // the agreed code, else Action) and sends them; the server writes them into
+  // the master's moves as one labeled version (bypassing the lock: it is the
+  // round's own write), records them as the consensus, and unlocks.
+  router.post('/rounds/:rid/diagrams/:did/finalize', (req, res) => {
+    const target = roundDiagramFor(req, res);
+    if (!target) return;
+    const { round, rd } = target;
+    if (!assertReview(res, rd)) return;
+    const parsed = finalizeSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'invalid request' });
+      return;
+    }
+    const moveIds = new Set(movesOf(currentSnapshot(db, live, rd.diagram_id)).map((m) => m.id));
+    // Codes for moves not in the diagram are ignored; a repeated move keeps its last code.
+    const codes = [...new Map(parsed.data.codes.filter((c) => moveIds.has(c.moveId)).map((c) => [c.moveId, c]))
+      .values()];
+    // A null field deletes it, so Action (and a type with no kind) leaves no stale category or kind.
+    const ops: Op[] = codes.map((c) => ({
+      t: 'patch', c: 'elements', id: c.moveId,
+      fields: { supportType: c.supportType, category: c.category, subtype: c.subtype },
+    }));
+    const versionId = live.applyAndSave(
+      rd.diagram_id, `finalize:${req.user!.id}`, `finalize:${round.id}:${Date.now()}`, ops, req.user!,
+      `Consensus: ${round.name}`,
+    );
+    db.transaction(() => {
+      for (const c of codes) upsertConsensus(round.id, rd.diagram_id, c.moveId, c, req.user!.id);
+      db.prepare(
+        `UPDATE round_diagrams SET finalized_at = datetime('now'), finalized_version_id = ?,
+           unlocked_by = NULL, unlocked_at = NULL
+         WHERE round_id = ? AND diagram_id = ?`,
+      ).run(versionId, round.id, rd.diagram_id);
+      writeRoundLog(db, round.id, rd.diagram_id, req.user!.id, 'finalize', { versionId, codes });
+    })();
+    live.notify(rd.diagram_id, 'round', {});
+    res.json({ versionId });
+  });
+
+  // Reopen: back to review (relocked; layers stay frozen because
+  // review_started_at stays set), unless the diagram is now in another open round.
+  router.post('/rounds/:rid/diagrams/:did/reopen', (req, res) => {
+    const target = roundDiagramFor(req, res);
+    if (!target) return;
+    const { round, rd } = target;
+    const diagramId = rd.diagram_id;
+    const ok = mutate(res, () => {
+      if (diagramState(rd) !== 'finalized') {
+        throw new RoundError(409, { error: 'diagram is not finalized', diagramId });
+      }
+      if (!db.prepare('SELECT 1 FROM diagrams WHERE id = ?').get(diagramId)) {
+        throw new RoundError(404, { error: 'diagram not found', diagramId });
+      }
+      const open = openRoundFor(db, diagramId);
+      if (open) {
+        throw new RoundError(409, { error: 'diagram is already in an open round', diagramId, roundName: open.roundName });
+      }
+      db.prepare('UPDATE round_diagrams SET finalized_at = NULL WHERE round_id = ? AND diagram_id = ?')
+        .run(round.id, diagramId);
+      writeRoundLog(db, round.id, diagramId, req.user!.id, 'reopen');
+    }, { diagramId });
+    if (!ok) return;
+    live.notify(diagramId, 'round', {});
+    res.status(204).end();
+  });
+
+  // Round export data (spec 3.9): every diagram whose review has started or
+  // that is finalized. Coding and removed diagrams' codes are never exported;
+  // permanently deleted diagrams are skipped.
+  router.get('/rounds/:rid/export', (req, res) => {
+    const round = roundForMember(req, res);
+    if (!round) return;
+    const rows = db
+      .prepare(
+        `SELECT rd.*, d.title FROM round_diagrams rd JOIN diagrams d ON d.id = rd.diagram_id
+         WHERE rd.round_id = ? ORDER BY d.title COLLATE NOCASE, rd.diagram_id`,
+      )
+      .all(round.id) as (RoundDiagramRow & { title: string })[];
+    const out: RoundExport = { round: { id: round.id, name: round.name }, diagrams: [] };
+    for (const rd of rows) {
+      const state = diagramState(rd);
+      if (state !== 'review' && state !== 'finalized') continue;
+      const snapshot = currentSnapshot(db, live, rd.diagram_id) as LiveDoc;
+      const { review, orphanCodes } = reviewOf(round, rd, snapshot);
+      out.diagrams.push({ diagramId: rd.diagram_id, title: rd.title, snapshot, review, orphanCodes });
+    }
+    res.json(out);
   });
 
   return router;
