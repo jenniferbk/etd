@@ -140,6 +140,22 @@ describe('buildGroups', () => {
     expect(buildGroups(input(d), null).find((g) => g.key === 'c1')!.moves.question[0].kind).toBeUndefined();
   });
 
+  it("a component's Note also lists notes on its moves (discussion notes), in note order", () => {
+    const d = doc(
+      [arg('c1', 'claim'), move('m1', 'question', 'c1'), move('m2', 'action', 'c1'), move('u1', 'action', undefined)],
+      [],
+      [
+        { id: 'n1', text: 'on m1', anchor: { kind: 'element', id: 'm1' }, tag: 'consensus' },
+        { id: 'n2', text: 'on c1', anchor: { kind: 'element', id: 'c1' } },
+        { id: 'n3', text: 'on m2', anchor: { kind: 'element', id: 'm2' } },
+        { id: 'n4', text: 'on an unlinked move', anchor: { kind: 'element', id: 'u1' } },
+      ],
+    );
+    const groups = buildGroups(input(d), null);
+    expect(groups.find((g) => g.key === 'c1')!.component!.note).toBe('on m1 | on c1 | on m2');
+    expect(groups.find((g) => g.component === null)).toBeDefined();
+  });
+
   it("a move's category resolves from its kind, or from its stored category when it has no kind", () => {
     const cb: Codebook = {
       groupId: 1,

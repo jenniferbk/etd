@@ -100,9 +100,16 @@ export function buildGroups(input: DiagramDocInput, cb: Codebook | null): Compon
       }
     }
   }
+  // A note on a move (e.g. a round's discussion note) shows in its component's Note.
+  const moveTarget = new Map<string, string>();
+  for (const e of doc.elements) {
+    const target = e.type === 'support' ? resolve((e as unknown as SupportElement).associatedWith) : undefined;
+    if (target !== undefined) moveTarget.set(e.id, target);
+  }
   for (const n of doc.notes as unknown as AnalyticNote[]) {
     if (n.anchor?.kind !== 'element') continue;
-    const g = acc.get(resolve(n.anchor.id) as string);
+    const id = n.anchor.id;
+    const g = acc.get(moveTarget.get(id) ?? (resolve(id) as string));
     if (g) g.notes.push(n.text);
   }
 

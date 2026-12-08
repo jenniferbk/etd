@@ -188,7 +188,7 @@ interface DiagramState {
   replaceStyleConfig: (config: StyleConfig) => void;
 
   // Actions - Notes
-  addNote: (input: { text: string; anchor?: NoteAnchor; author?: string }) => AnalyticNote;
+  addNote: (input: { text: string; anchor?: NoteAnchor; author?: string; tag?: AnalyticNote['tag'] }) => AnalyticNote;
   updateNoteText: (id: string, text: string) => void;
   removeNote: (id: string) => void;
   setNotesPanelOpen: (open: boolean) => void;
@@ -776,13 +776,14 @@ export const useDiagramStore = create<DiagramState>()(
 
       replaceStyleConfig: (config) => set({ styleConfig: config }),
 
-      addNote: ({ text, anchor, author }) => {
+      addNote: ({ text, anchor, author, tag }) => {
         const note: AnalyticNote = {
           id: `note-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           text,
           createdAt: new Date().toISOString(),
           ...(author ? { author } : {}),
           ...(anchor ? { anchor } : {}),
+          ...(tag ? { tag } : {}),
         };
         set((state) => ({ notes: [...state.notes, note] }));
         return note;

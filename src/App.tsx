@@ -28,6 +28,7 @@ import { useAuthStore } from './api/authStore';
 import { useCloudStore } from './store/cloudStore';
 import { useDiagramMode, usePermissions } from './store/roundStore';
 import { startCodingSync } from './rounds/codingSync';
+import { ReviewTable } from './components/Rounds/ReviewTable';
 
 // hasWork: true when the canvas currently holds anything worth protecting
 // (used to decide whether restoring a session / finishing sign-in should
@@ -37,10 +38,14 @@ function hasWork(): boolean {
   return d.elements.length > 0 || d.connections.length > 0 || d.transcript !== null || d.notes.length > 0;
 }
 
-/** The open diagram as a grid (canvas header's Data toggle). */
+/** The open diagram as a grid (canvas header's Data toggle); in review mode, the review table. */
 function CanvasDataLayer() {
+  const mode = useDiagramMode();
+  return mode === 'review' ? <ReviewTable /> : <DiagramDataView coding={mode === 'coding'} />;
+}
+
+function DiagramDataView({ coding }: { coding: boolean }) {
   // A coding copy's grid edits only the coder's codes: no Export all / Import.
-  const coding = useDiagramMode() === 'coding';
   return <DataView source={useStoreDataSource()} permissions={usePermissions()} transfer={!coding} />;
 }
 
