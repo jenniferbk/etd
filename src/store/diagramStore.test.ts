@@ -6,6 +6,8 @@ vi.mock('../utils/textMeasure', () => ({
 }));
 import { useDiagramStore, sweepOrphanedQualifiers } from './diagramStore';
 import type { ArgumentElement, SupportElement, DiagramElement, Connection, AnalyticNote } from '../types';
+import { diffDocs } from '../live/ops';
+import { docFromStore } from '../live/storeBridge';
 
 function arg(id: string, x = 0, y = 0): ArgumentElement {
   return {
@@ -702,5 +704,59 @@ describe('setMoveCode', () => {
     // Non-move elements are untouched.
     setMoveCode('a', { supportType: 'question', category: 'c1' });
     expect(useDiagramStore.getState().elements[1]).toEqual(arg('a'));
+  });
+});
+
+// ---- Layout-only moves (a diagram locked for coding) ----
+// The lock allows layout fields only (position, size, imageSettings); any
+// other change makes the server refuse the whole batch.
+describe('layout-only moves', () => {
+  /** The live ops a store change produces, as the live session would send them. */
+  const opsOf = (change: () => void) => {
+    const before = docFromStore();
+    change();
+    return diffDocs(before, docFromStore());
+  };
+  const onlyLayout = (ops: ReturnType<typeof diffDocs>) =>
+    ops.every((op) => op.t === 'patch' && Object.keys(op.fields).every((f) => f === 'position' || f === 'size'));
+
+  it('moving a move into a container changes only its position', () => {
+    freshHistory([box('c', 0, 0), arg('a', 120, 60), sup('s', 700, 700)]);
+    const ops = opsOf(() => st().moveElement('s', { x: 100, y: 100 }, { layoutOnly: true }));
+    expect(ops).toEqual([{ t: 'patch', c: 'elements', id: 's', fields: { position: { x: 100, y: 100 } } }]);
+    expect('containerId' in byId('s')).toBe(false);
+    expect('associatedWith' in byId('s')).toBe(false);
+  });
+
+  it('moving a member out of its container keeps its membership', () => {
+    freshHistory([box('c', 0, 0), member('m', 'c', 100, 100)]);
+    const ops = opsOf(() => st().moveElement('m', { x: 900, y: 900 }, { layoutOnly: true }));
+    expect(onlyLayout(ops)).toBe(true);
+    expect(byId('m').containerId).toBe('c');
+  });
+
+  it('moving a container carries its members without re-testing membership', () => {
+    freshHistory([box('c', 0, 0), member('m', 'c', 100, 100), arg('p', 600, 100)]);
+    const ops = opsOf(() => st().moveElement('c', { x: 500, y: 0 }, { layoutOnly: true }));
+    expect(onlyLayout(ops)).toBe(true);
+    expect(byId('m').position).toEqual({ x: 600, y: 100 });
+    expect('containerId' in byId('p')).toBe(false);
+  });
+
+  it('moveCluster into a container changes only positions', () => {
+    freshHistory([box('c', 0, 0), arg('a', 600, 600), sup('s', 650, 650, 'a')]);
+    const ops = opsOf(() => st().moveCluster(
+      new Map([['a', { x: 600, y: 600 }], ['s', { x: 650, y: 650 }]]), { x: -500, y: -500 }, { layoutOnly: true },
+    ));
+    expect(ops).toHaveLength(2);
+    expect(onlyLayout(ops)).toBe(true);
+  });
+
+  it('resizing a container changes only its size and position', () => {
+    freshHistory([box('c', 0, 0), member('m1', 'c', 50, 50), member('m2', 'c', 300, 150), arg('p', 450, 50)]);
+    const ops = opsOf(() => st().resizeElement('c', { width: 600, height: 250 }, { x: 0, y: 0 }, { layoutOnly: true }));
+    expect(onlyLayout(ops)).toBe(true);
+    expect('containerId' in byId('p')).toBe(false);
+    expect(byId('m2').containerId).toBe('c');
   });
 });

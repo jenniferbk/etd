@@ -5,6 +5,8 @@ import { NoteBadge } from './NoteBadge';
 
 interface InfoBoxShapeProps {
   element: InfoBoxElement;
+  /** False while the open diagram's layout may not change (default true). */
+  draggable?: boolean;
   isSelected: boolean;
   onSelect: (e: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => void;
   onDoubleClick?: () => void;
@@ -19,6 +21,7 @@ interface InfoBoxShapeProps {
 }
 
 export function InfoBoxShape({
+  draggable = true,
   element,
   isSelected,
   onSelect,
@@ -43,7 +46,7 @@ export function InfoBoxShape({
       ref={shapeRef}
       x={position.x}
       y={position.y}
-      draggable
+      draggable={draggable}
       onClick={onSelect}
       onTap={onSelect}
       onDblClick={onDoubleClick}

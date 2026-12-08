@@ -10,7 +10,8 @@ vi.stubGlobal('localStorage', {
 
 import { ApiError } from '../api/client';
 import type { MyCodingItem, RoundContext } from '../api/rounds';
-import { useRoundStore } from './roundStore';
+import { getOpenRoundContext, useRoundStore } from './roundStore';
+import { useCloudStore } from './cloudStore';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
@@ -103,5 +104,17 @@ describe('useRoundStore', () => {
 
   it('onReviewEvent defaults to a no-op', () => {
     expect(() => useRoundStore.getState().onReviewEvent()).not.toThrow();
+  });
+
+  it('the open context is the stored one only while its diagram is on the canvas', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(json(CODING_CTX));
+    await useRoundStore.getState().loadContext(9);
+    useCloudStore.getState().setCloudTarget(9, 1, 10);
+    expect(getOpenRoundContext()).toEqual(CODING_CTX);
+    // A local file (or a new, unsaved diagram) replaces the library diagram.
+    useCloudStore.getState().clearCloudTarget();
+    expect(getOpenRoundContext()).toBeNull();
+    useCloudStore.getState().setCloudTarget(12, 1, 3);
+    expect(getOpenRoundContext()).toBeNull();
   });
 });

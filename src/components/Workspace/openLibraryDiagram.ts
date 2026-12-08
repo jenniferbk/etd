@@ -3,6 +3,7 @@ import { friendlyError } from '../../api/friendlyError';
 import type { CloudDiagram } from '../../api/types';
 import { useCloudStore } from '../../store/cloudStore';
 import { useDiagramStore } from '../../store';
+import { useRoundStore } from '../../store/roundStore';
 import { useToastStore } from '../../store/toastStore';
 import type { AnalyticNote, Connection, DiagramElement, EpisodeFields, StyleConfig, Transcript } from '../../types';
 
@@ -15,6 +16,20 @@ export async function openLibraryDiagram(id: number): Promise<boolean> {
     if (!snap.elements || !snap.connections) {
       useToastStore.getState().addToast('error', 'That diagram looks corrupted — ask your group admin.');
       return false;
+    }
+    // Know the diagram's round (and so its mode) before any of it reaches the
+    // canvas: an assigned coder lands in their coding copy, so no live session
+    // and none of the master's codes may appear first. Opening a diagram always
+    // starts in its own mode, even for a coder who chose View master before.
+    // A context that can't be loaded refuses the open (the catch below toasts).
+    const rounds = useRoundStore.getState();
+    const prevViewMaster = rounds.viewMaster;
+    rounds.setViewMaster(false);
+    try {
+      await rounds.loadContext(id);
+    } catch (err) {
+      useRoundStore.getState().setViewMaster(prevViewMaster);
+      throw err;
     }
     // Coming from another group's diagram: drop that target first, so its
     // codebook mirror doesn't write the old group's kinds into this diagram.

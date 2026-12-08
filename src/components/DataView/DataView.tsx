@@ -9,6 +9,7 @@ import { useCloudStore } from '../../store/cloudStore';
 import { useToastStore } from '../../store/toastStore';
 import { buildExportWorkbook, exportFileName } from '../../data/xlsx/exportWorkbook';
 import { DataGrid } from './DataGrid';
+import type { Permissions } from '../../rounds/modes';
 import { DataToolbar, type SortState } from './DataToolbar';
 import { ImportDialog } from './ImportDialog';
 
@@ -22,7 +23,11 @@ const openCodebook = () => {
 };
 
 /** The Data view: toolbar, then the grid of component groups (spec §3–§4). */
-export function DataView({ source }: { source: DataSource }) {
+export function DataView({ source, permissions }: {
+  source: DataSource;
+  /** The open diagram's edit permissions (its Data view only); absent = everything allowed. */
+  permissions?: Permissions;
+}) {
   const { inputs, codebook, applyEdits, openElement, reload } = source;
   const [filter, setFilter] = useState<GroupFilter>({});
   const [sort, setSort] = useState<SortState>({ key: 'order', dir: 'asc' });
@@ -190,6 +195,7 @@ export function DataView({ source }: { source: DataSource }) {
         onOpen={openElement}
         speaker={speaker}
         focusRow={focusRow}
+        permissions={permissions}
       />
     );
   }

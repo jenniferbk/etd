@@ -26,6 +26,7 @@ import { confirmAsync } from './store/confirmStore';
 import { theme } from './utils/theme';
 import { useAuthStore } from './api/authStore';
 import { useCloudStore } from './store/cloudStore';
+import { usePermissions } from './store/roundStore';
 
 // hasWork: true when the canvas currently holds anything worth protecting
 // (used to decide whether restoring a session / finishing sign-in should
@@ -37,7 +38,7 @@ function hasWork(): boolean {
 
 /** The open diagram as a grid (canvas header's Data toggle). */
 function CanvasDataLayer() {
-  return <DataView source={useStoreDataSource()} />;
+  return <DataView source={useStoreDataSource()} permissions={usePermissions()} />;
 }
 
 function App() {
@@ -112,6 +113,9 @@ function App() {
   } = useDiagramStore();
 
   const notesPanelOpen = useDiagramStore((s) => s.notesPanelOpen);
+  // A diagram in a coding round: without `content` nothing is added,
+  // removed, duplicated or connected (spec §3.4).
+  const { content: canEditContent } = usePermissions();
 
   const user = useAuthStore((s) => s.user);
   const view = useCloudStore((s) => s.view);
@@ -407,7 +411,7 @@ function App() {
       // Duplicate: Cmd/Ctrl+D
       if (isMod && e.key === 'd') {
         e.preventDefault();
-        if (selectedIds.length > 0) {
+        if (selectedIds.length > 0 && canEditContent) {
           duplicateElements(selectedIds);
         }
         return;
@@ -462,12 +466,12 @@ function App() {
       }
 
       // 'C' for connect mode
-      if (e.key === 'c' || e.key === 'C') {
+      if ((e.key === 'c' || e.key === 'C') && canEditContent) {
         toggleConnectMode();
       }
 
       // Delete/Backspace to remove selected elements
-      if (e.key === 'Delete' || e.key === 'Backspace') {
+      if ((e.key === 'Delete' || e.key === 'Backspace') && canEditContent) {
         selectedIds.forEach((id) => {
           // Check if it's a connection or element
           if (connections.some((c) => c.id === id)) {
@@ -522,6 +526,7 @@ function App() {
     view,
     user,
     dataMode,
+    canEditContent,
   ]);
 
   return (
@@ -606,7 +611,8 @@ function App() {
               style={{ pointerEvents: preview ? 'none' : undefined }}
               inert={preview !== null}
             >
-              <div className={fs ? 'hidden' : 'contents'}>
+              {/* No palette while the diagram's content is locked for coding. */}
+              <div className={fs || !canEditContent ? 'hidden' : 'contents'}>
                 <Palette
                   connectMode={connectMode}
                   onToggleConnectMode={toggleConnectMode}

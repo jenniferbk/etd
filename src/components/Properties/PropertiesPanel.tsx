@@ -7,6 +7,7 @@ import { isArgumentElement, isSupportElement, isTeacherSupportElement, isInfoBox
 import { theme } from '../../utils/theme';
 import { ImageUpload } from './ImageUpload';
 import { CodePicker } from './CodePicker';
+import { usePermissions } from '../../store/roundStore';
 import { useImagePaste } from '../../hooks/useImagePaste';
 import { requiredWidthForImage } from '../../utils/imageLayout';
 import { straightenRouting } from '../../utils/orthogonalRouting';
@@ -66,6 +67,10 @@ export function PropertiesPanel() {
   const setConnectionType = useDiagramStore((s) => s.setConnectionType);
   const setConnectionArrowhead = useDiagramStore((s) => s.setConnectionArrowhead);
   const setContainer = useDiagramStore((s) => s.setContainer);
+  // A diagram in a coding round: fields are read-only without `content`
+  // (a disabled fieldset disables every control inside it); the code picker
+  // follows `codes`, routing follows `layout`.
+  const perms = usePermissions();
 
   // Get the first selected element
   const selectedElement = selectedIds.length === 1
@@ -211,6 +216,7 @@ export function PropertiesPanel() {
         }}
       >
         <div className="flex items-center gap-4 h-full">
+          <fieldset disabled={!perms.content} className="contents">
           <div
             role="group"
             aria-label="Connection type"
@@ -286,13 +292,14 @@ export function PropertiesPanel() {
               </span>
             )}
           </div>
+          </fieldset>
           <span className="text-sm" style={{ color: theme.sidebar.textSecondary }}>
             Connection — {hasManualRouting ? 'manual routing applied' : 'auto-routed'}
           </span>
           <button
             title="Remove small jogs from this line"
             onClick={() => straightenConnection(selectedConnection.id)}
-            disabled={!canStraighten}
+            disabled={!canStraighten || !perms.layout}
             className="px-3 py-1.5 text-sm border rounded-md cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150"
             style={{
               borderColor: theme.input.border,
@@ -300,7 +307,7 @@ export function PropertiesPanel() {
               backgroundColor: theme.input.bg,
             }}
             onMouseEnter={(e) => {
-              if (!canStraighten) return;
+              if (!canStraighten || !perms.layout) return;
               e.currentTarget.style.backgroundColor = theme.input.bgHover;
             }}
             onMouseLeave={(e) => {
@@ -312,7 +319,7 @@ export function PropertiesPanel() {
           </button>
           <button
             onClick={() => resetConnectionRouting(selectedConnection.id)}
-            disabled={!hasManualRouting}
+            disabled={!hasManualRouting || !perms.layout}
             className="px-3 py-1.5 text-sm border rounded-md cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150"
             style={{
               borderColor: theme.input.border,
@@ -320,7 +327,7 @@ export function PropertiesPanel() {
               backgroundColor: theme.input.bg,
             }}
             onMouseEnter={(e) => {
-              if (!hasManualRouting) return;
+              if (!hasManualRouting || !perms.layout) return;
               e.currentTarget.style.backgroundColor = theme.input.bgHover;
             }}
             onMouseLeave={(e) => {
@@ -421,7 +428,7 @@ export function PropertiesPanel() {
         {/* Label and Type */}
         <div className="flex gap-4 flex-shrink-0">
           {isArgumentElement(selectedElement) && (
-            <>
+            <fieldset disabled={!perms.content} className="contents">
               <div className="flex flex-col gap-1.5">
                 <label style={labelStyle}>Label</label>
                 <input
@@ -485,19 +492,22 @@ export function PropertiesPanel() {
                   ))}
                 </select>
               </div>
-            </>
+            </fieldset>
           )}
           {(isSupportElement(selectedElement) || isTeacherSupportElement(selectedElement)) && (
             <>
-              <CodePicker
-                vocabulary={vocabulary}
-                code={{
-                  supportType: selectedElement.supportType,
-                  category: isSupportElement(selectedElement) ? selectedElement.category : undefined,
-                  subtype: selectedElement.subtype,
-                }}
-                onChange={(code) => setMoveCode(selectedElement.id, code)}
-              />
+              <fieldset disabled={!perms.codes} className="contents">
+                <CodePicker
+                  vocabulary={vocabulary}
+                  code={{
+                    supportType: selectedElement.supportType,
+                    category: isSupportElement(selectedElement) ? selectedElement.category : undefined,
+                    subtype: selectedElement.subtype,
+                  }}
+                  onChange={(code) => setMoveCode(selectedElement.id, code)}
+                />
+              </fieldset>
+              <fieldset disabled={!perms.content} className="contents">
               {isSupportElement(selectedElement) && (
                 <div className="flex flex-col gap-1.5">
                   <label style={labelStyle}>Contributor</label>
@@ -572,10 +582,11 @@ export function PropertiesPanel() {
                   ))}
                 </select>
               </div>
+              </fieldset>
             </>
           )}
           {isInfoBoxElement(selectedElement) && (
-            <>
+            <fieldset disabled={!perms.content} className="contents">
               <div className="flex flex-col gap-1.5">
                 <label style={labelStyle}>Label</label>
                 <input
@@ -599,10 +610,10 @@ export function PropertiesPanel() {
                   Info Box
                 </span>
               </div>
-            </>
+            </fieldset>
           )}
           {(canToggleContainer || parentContainer) && (
-            <div className="flex flex-col gap-1.5 justify-end">
+            <fieldset disabled={!perms.content} className="flex flex-col gap-1.5 justify-end">
               {canToggleContainer && (
                 <label className="flex items-center gap-2 text-sm cursor-pointer" style={{ color: theme.sidebar.text }}>
                   <input
@@ -618,10 +629,11 @@ export function PropertiesPanel() {
                   In {parentContainer.label}
                 </span>
               )}
-            </div>
+            </fieldset>
           )}
         </div>
 
+        <fieldset disabled={!perms.content} className="contents">
         {/* Content */}
         <div className="flex-1 flex flex-col gap-1.5 min-w-0">
           <label style={labelStyle}>Content</label>
@@ -682,7 +694,7 @@ export function PropertiesPanel() {
             <button
               type="button"
               onClick={() => duplicateElements([selectedElement.id])}
-              className="px-3 py-2 text-sm border rounded-md inline-flex items-center gap-1.5 transition-colors duration-150"
+              className="px-3 py-2 text-sm border rounded-md inline-flex items-center gap-1.5 transition-colors duration-150 disabled:opacity-40 disabled:cursor-not-allowed"
               style={{
                 backgroundColor: theme.button.secondary.bg,
                 color: theme.button.secondary.text,
@@ -702,7 +714,7 @@ export function PropertiesPanel() {
             <button
               type="button"
               onClick={() => removeElement(selectedElement.id)}
-              className="px-3 py-2 text-sm rounded-md inline-flex items-center gap-1.5 transition-colors duration-150"
+              className="px-3 py-2 text-sm rounded-md inline-flex items-center gap-1.5 transition-colors duration-150 disabled:opacity-40 disabled:cursor-not-allowed"
               style={{
                 backgroundColor: theme.button.danger.bg,
                 color: theme.button.danger.text,
@@ -725,6 +737,7 @@ export function PropertiesPanel() {
             </button>
           </div>
         </div>
+        </fieldset>
       </div>
     </div>
   );

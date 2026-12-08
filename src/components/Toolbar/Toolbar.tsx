@@ -18,6 +18,7 @@ import {
 import { useDiagramStore, useTemporalStore } from '../../store';
 import { useToastStore } from '../../store/toastStore';
 import { useCloudStore } from '../../store/cloudStore';
+import { usePermissions } from '../../store/roundStore';
 import { useAuthStore } from '../../api/authStore';
 import { saveToLibrary } from '../../hooks/librarySave';
 import { confirmAsync } from '../../store/confirmStore';
@@ -80,6 +81,8 @@ export function Toolbar({ onLoadTranscript, onOpenSettings, onOpenSignIn }: Tool
   // mutating actions for real, so previewing an old version can't silently
   // save/replace/undo it into a new "current" version.
   const preview = useCloudStore((s) => s.preview);
+  // A diagram locked for coding: importing and clearing would replace its content.
+  const { content: canEditContent } = usePermissions();
 
   const canUndo = temporal.pastStates.length > 0;
   const canRedo = temporal.futureStates.length > 0;
@@ -294,7 +297,7 @@ export function Toolbar({ onLoadTranscript, onOpenSettings, onOpenSignIn }: Tool
             />
             <IconButton
               onClick={() => setImportModalOpen(true)}
-              disabled={preview !== null}
+              disabled={preview !== null || !canEditContent}
               icon={ImagePlus}
               tooltip="Import diagram from image"
             />
@@ -383,6 +386,7 @@ export function Toolbar({ onLoadTranscript, onOpenSettings, onOpenSignIn }: Tool
             onOpenSettings={onOpenSettings}
             onOpenAbout={() => setShowAbout(true)}
             onClear={handleClear}
+            clearDisabled={!canEditContent}
           />
 
           {!user && (

@@ -5,6 +5,8 @@ import { friendlyError } from '../../api/friendlyError';
 import { useCloudStore } from '../../store/cloudStore';
 import { useDiagramStore } from '../../store';
 import { useToastStore } from '../../store/toastStore';
+import { confirmAsync } from '../../store/confirmStore';
+import { useOpenRoundContext, usePermissions } from '../../store/roundStore';
 import { saveToLibrary } from '../../hooks/librarySave';
 import { getLiveSession } from '../../live/liveSession';
 import { theme } from '../../utils/theme';
@@ -21,10 +23,25 @@ function formatPreviewDate(iso: string): string {
 export function PreviewBanner() {
   const preview = useCloudStore((s) => s.preview);
   const [busy, setBusy] = useState(false);
+  const { content } = usePermissions();
+  const roundContext = useOpenRoundContext();
 
   if (!preview) return null;
 
+  // Restoring replaces the content, so a diagram locked for coding refuses it.
+  const lockedIn = !content ? roundContext?.current?.roundName : undefined;
+  const restoreTitle = lockedIn !== undefined ? `Locked for coding (${lockedIn}). Unlock to fix first.` : undefined;
+
   const handleRestore = async () => {
+    const finalized = roundContext?.lastFinalized;
+    if (finalized) {
+      const ok = await confirmAsync({
+        title: 'Restore this version?',
+        message: `This diagram was finalized in "${finalized.roundName}". Restoring an older version may undo its consensus codes.`,
+        confirmLabel: 'Restore',
+      });
+      if (!ok) return;
+    }
     const session = getLiveSession();
     if (session && !session.isConnected) {
       // Restore needs the server; a plain save would only queue a reconnect.
@@ -118,7 +135,8 @@ export function PreviewBanner() {
       </p>
       <button
         onClick={() => void handleRestore()}
-        disabled={busy}
+        disabled={busy || !content}
+        title={restoreTitle}
         className="px-3 py-1.5 text-sm font-medium rounded-lg transition-colors flex-shrink-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-50 disabled:cursor-not-allowed"
         style={{ backgroundColor: theme.button.primary.bg, color: theme.button.primary.text, outlineColor: theme.focus.ring }}
       >

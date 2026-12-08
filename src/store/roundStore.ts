@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { ApiError } from '../api/client';
 import { getMyCoding, getRoundContext, type RoundContext } from '../api/rounds';
 import { modeFor, permissionsFor, type DiagramMode, type Permissions } from '../rounds/modes';
+import { useCloudStore } from './cloudStore';
 
 interface RoundState {
   /** The open diagram's round context; null when it has none or isn't a library diagram. */
@@ -66,13 +67,34 @@ export const useRoundStore = create<RoundState>((set, get) => ({
   onReviewEvent: () => {},
 }));
 
-export const useDiagramMode = (): DiagramMode =>
-  useRoundStore((s) => modeFor(s.context, s.viewMaster, s.viewReviewRoundId));
+// The stored context counts only while it belongs to the diagram open on the
+// canvas. Opening a local file or a new diagram leaves the cloud store's
+// diagram behind without touching this store, and a locked diagram's rules
+// must not follow the user there.
+const openContext = (s: RoundState, cloudDiagramId: number | null): RoundContext | null =>
+  s.diagramId !== null && s.diagramId === cloudDiagramId ? s.context : null;
+
+/** The round context of the library diagram open on the canvas, if any. */
+export function getOpenRoundContext(): RoundContext | null {
+  return openContext(useRoundStore.getState(), useCloudStore.getState().diagramId);
+}
+
+export const useOpenRoundContext = (): RoundContext | null => {
+  const cloudDiagramId = useCloudStore((s) => s.diagramId);
+  return useRoundStore((s) => openContext(s, cloudDiagramId));
+};
+
+export const useDiagramMode = (): DiagramMode => {
+  const context = useOpenRoundContext();
+  const viewMaster = useRoundStore((s) => s.viewMaster);
+  const viewReviewRoundId = useRoundStore((s) => s.viewReviewRoundId);
+  return modeFor(context, viewMaster, viewReviewRoundId);
+};
 
 /** The open diagram's edit permissions. Returns one of a few shared objects, so
  *  the selector result is stable between renders. */
 export const usePermissions = (): Permissions => {
   const mode = useDiagramMode();
-  const context = useRoundStore((s) => s.context);
+  const context = useOpenRoundContext();
   return permissionsFor(mode, context);
 };

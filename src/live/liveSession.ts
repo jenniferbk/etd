@@ -9,10 +9,12 @@
 //     both applied and autosaved this tab's edits, then Saved,
 //   - reconnects with backoff, resending anything that was not confirmed.
 import { api, ApiError, getServerUrl, getToken } from '../api/client';
+import { friendlyError, isLockError } from '../api/friendlyError';
 import { keepSelection } from './selection';
 import { useAuthStore } from '../api/authStore';
 import { useCloudStore } from '../store/cloudStore';
 import { useDiagramStore } from '../store';
+import { useRoundStore } from '../store/roundStore';
 import { useToastStore } from '../store/toastStore';
 import type { AnalyticNote, Connection, DiagramElement, Transcript } from '../types';
 import type { StyleConfig } from '../types/styleConfig';
@@ -284,6 +286,14 @@ export class LiveSession {
       case 'gone':
         this.fatal(410);
         return;
+      // Coding rounds: the diagram's round changed (unlock, relock, review
+      // started, finalized, reopened, removed), or a consensus pick changed.
+      case 'round':
+        this.reloadRoundContext();
+        return;
+      case 'review':
+        useRoundStore.getState().onReviewEvent();
+        return;
     }
   }
 
@@ -417,12 +427,20 @@ export class LiveSession {
         this.fatal(err.status);
         return;
       }
-      if (err instanceof ApiError && err.status === 400) {
-        // The server refused the batch as malformed. Resending would fail the
-        // same way forever, so drop just that batch and keep going.
+      if (err instanceof ApiError && (err.status === 400 || err.status === 423)) {
+        // The server refused the batch: malformed, or the diagram is locked
+        // for coding (400 with the lock body; 423 is the lock status on other
+        // write paths). Resending would fail the same way forever, so drop
+        // just that batch and keep going.
         this.local = this.engine.discard(batch.batchId, this.local);
         if (useCloudStore.getState().preview === null && !this.detached) applyDocToStore(this.local);
-        useToastStore.getState().addToast('error', 'An edit could not be synced and was undone. Please redo it.');
+        const locked = isLockError(err);
+        useToastStore.getState().addToast(
+          'error',
+          locked ? friendlyError(err) : 'An edit could not be synced and was undone. Please redo it.',
+        );
+        // This tab thought the edit was allowed, so its round context is stale.
+        if (locked) this.reloadRoundContext();
         this.scheduleSend(0);
         return;
       }
@@ -477,6 +495,13 @@ export class LiveSession {
   }
 
   // ---- helpers ------------------------------------------------------------
+
+  /** Refresh the open diagram's round context (lock state, mode). Best
+   *  effort: a failure keeps the current context until the next event. */
+  private reloadRoundContext(): void {
+    if (this.stopped || this.detached) return;
+    useRoundStore.getState().loadContext(this.diagramId).catch(() => undefined);
+  }
 
   private updateStatus(): void {
     if (this.stopped || this.detached) return;

@@ -131,11 +131,13 @@ interface DiagramState {
   addElement: (element: DiagramElement) => void;
   updateElement: (id: string, updates: Partial<DiagramElement>) => void;
   removeElement: (id: string) => void;
-  moveElement: (id: string, position: Position, opts?: { excludeMemberIds?: readonly string[] }) => void;
+  /** `layoutOnly`: change positions only, never container membership (a
+   *  diagram locked for coding accepts layout changes only). */
+  moveElement: (id: string, position: Position, opts?: { excludeMemberIds?: readonly string[]; layoutOnly?: boolean }) => void;
   setContainer: (id: string, on: boolean) => void;
-  moveCluster: (startPositions: Map<string, Position>, delta: Position) => void;
+  moveCluster: (startPositions: Map<string, Position>, delta: Position, opts?: { layoutOnly?: boolean }) => void;
   moveAndLink: (id: string, position: Position, associatedArgumentId: string | null) => void;
-  resizeElement: (id: string, size: Size, position?: Position) => void;
+  resizeElement: (id: string, size: Size, position?: Position, opts?: { layoutOnly?: boolean }) => void;
   setElementImage: (id: string, imageData: string | null) => void;
   setElementImageSettings: (id: string, settings: Partial<ImageSettings>) => void;
   duplicateElements: (ids: string[]) => void;
@@ -323,20 +325,20 @@ export const useDiagramStore = create<DiagramState>()(
             });
             // Excluded ids were moved separately (multi-select drag) and may
             // have been tested against the old bounds; re-test them now.
-            return { elements: skip.size > 0 ? retestMembership(moved, skip) : moved };
+            return { elements: skip.size > 0 && !opts?.layoutOnly ? retestMembership(moved, skip) : moved };
           }
           const moved = state.elements.map((el) => (el.id === id ? { ...el, position } : el));
-          return { elements: retestMembership(moved, new Set([id])) };
+          return { elements: opts?.layoutOnly ? moved : retestMembership(moved, new Set([id])) };
         }),
 
-      moveCluster: (startPositions, delta) =>
+      moveCluster: (startPositions, delta, opts) =>
         set((state) => {
           const moved = state.elements.map((el) => {
             const start = startPositions.get(el.id);
             if (!start) return el;
             return { ...el, position: { x: start.x + delta.x, y: start.y + delta.y } };
           });
-          return { elements: retestMembership(moved, new Set(startPositions.keys())) };
+          return { elements: opts?.layoutOnly ? moved : retestMembership(moved, new Set(startPositions.keys())) };
         }),
 
       moveAndLink: (id, position, associatedArgumentId) =>
@@ -355,13 +357,13 @@ export const useDiagramStore = create<DiagramState>()(
           return { elements: retestMembership(moved, new Set([id])) };
         }),
 
-      resizeElement: (id, size, position) =>
+      resizeElement: (id, size, position, opts) =>
         set((state) => {
           const resized = state.elements.map((el) =>
             el.id === id ? { ...el, size, ...(position ? { position } : {}) } : el
           );
           const target = resized.find((el) => el.id === id);
-          if (!target) return { elements: resized };
+          if (!target || opts?.layoutOnly) return { elements: resized };
           return {
             elements: isContainerElement(target)
               ? retestAroundContainer(resized, id)

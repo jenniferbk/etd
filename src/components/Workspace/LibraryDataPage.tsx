@@ -5,6 +5,7 @@ import type { FolderListItem } from '../../api/types';
 import { useLibraryDataSource } from '../../data/sources';
 import { focusElement } from '../../data/focusElement';
 import { useCloudStore } from '../../store/cloudStore';
+import { useRoundStore } from '../../store/roundStore';
 import { useToastStore } from '../../store/toastStore';
 import { DataView } from '../DataView';
 import { openLibraryDiagram } from './openLibraryDiagram';
@@ -49,8 +50,13 @@ export function LibraryDataPage({ groupId }: { groupId: number }) {
     // Leaving the canvas keeps its diagram loaded (← only switches views), and
     // going back restarts the live session, which brings it up to date. So
     // the open diagram is shown again, not refetched over local state.
+    // Not for a diagram in an open round (or one whose round isn't known):
+    // openLibraryDiagram re-checks the round, so an assigned coder lands in
+    // their coding copy.
     const cloud = useCloudStore.getState();
-    if (cloud.diagramId === diagramId && cloud.preview === null) {
+    const rounds = useRoundStore.getState();
+    const noOpenRound = rounds.diagramId === diagramId && rounds.context?.current == null;
+    if (cloud.diagramId === diagramId && cloud.preview === null && noOpenRound) {
       cloud.setView('canvas');
       cloud.setCanvasMode('diagram');
       focusElement(elementId, opts);

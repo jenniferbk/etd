@@ -18,6 +18,7 @@ import { AccountChip } from './AccountChip';
 import { OfflineBanner } from './OfflineBanner';
 import { PreviewBanner } from './PreviewBanner';
 import { PresenceAvatars } from './PresenceAvatars';
+import { RoundBanner } from '../Rounds/RoundBanner';
 
 const STATUS_TEXT: Record<LibrarySaveStatus, (group: string) => string> = {
   saved: (g) => `All changes saved to ${g} ✓`,
@@ -420,6 +421,7 @@ export function CanvasHeader() {
       </div>
 
       {preview && <PreviewBanner />}
+      <RoundBanner />
       {/* Shown during preview too (final-review Fix 2) — otherwise Restore
           silently no-ops when the save lands 'offline' with no feedback. */}
       {status === 'offline' && <OfflineBanner groupName={groupName} />}

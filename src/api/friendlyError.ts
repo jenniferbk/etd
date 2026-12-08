@@ -23,6 +23,12 @@ const MESSAGE_MAP: Record<string, string> = {
 // Exact message from server/src/rounds/lock.ts; the body names the round.
 const LOCK_ERROR = 'diagram is locked for coding';
 
+/** The server refused a write because the diagram is locked for coding
+ *  (400 on /live/ops, 423 on every other write path). */
+export function isLockError(err: unknown): boolean {
+  return err instanceof ApiError && err.message === LOCK_ERROR;
+}
+
 function lockMessage(body: unknown): string {
   const roundName = (body as { roundName?: unknown } | undefined)?.roundName;
   return typeof roundName === 'string' && roundName
@@ -35,7 +41,7 @@ export function friendlyError(
   fallback = 'Something went wrong — please try again.',
 ): string {
   if (err instanceof ApiError) {
-    if (err.message === LOCK_ERROR) return lockMessage(err.body);
+    if (isLockError(err)) return lockMessage(err.body);
     return MESSAGE_MAP[err.message] ?? err.message;
   }
   if (err instanceof TypeError) {
