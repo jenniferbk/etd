@@ -21,6 +21,7 @@ import {
   getPointOnPolyline,
 } from '../../utils/orthogonalRouting';
 import { useToastStore } from '../../store/toastStore';
+import { useCloudStore } from '../../store/cloudStore';
 import { isArgumentElement, isSupportElement, isTeacherSupportElement, isInfoBoxElement, type ContributorType, type DiagramElement } from '../../types';
 import type {
   ArgumentType, SupportType, SupportSubtype, SupportContributor,
@@ -757,6 +758,10 @@ export function Canvas({ connectMode, onConnectionStart, connectingFrom }: Canva
     [contextMenu.elementId, convertToSupport]
   );
 
+  const handleContextMenuShowInData = useCallback(() => {
+    if (contextMenu.elementId) useCloudStore.getState().showInData(contextMenu.elementId);
+  }, [contextMenu.elementId]);
+
   const handleContextMenuCodeMove = useCallback(() => {
     setCodeMove({ elementId: contextMenu.elementId, x: contextMenu.x, y: contextMenu.y });
   }, [contextMenu.elementId, contextMenu.x, contextMenu.y]);
@@ -1285,6 +1290,17 @@ export function Canvas({ connectMode, onConnectionStart, connectingFrom }: Canva
           onCodeMove={
             (contextMenu.elementType === 'support' || contextMenu.elementType === 'teacherSupport')
               ? handleContextMenuCodeMove
+              : undefined
+          }
+          onShowInData={
+            // Same condition as the header's Diagram | Data toggle (a library
+            // diagram, not a past version).
+            (contextMenu.elementType === 'argument' ||
+             contextMenu.elementType === 'support' ||
+             contextMenu.elementType === 'teacherSupport') &&
+            useCloudStore.getState().diagramId !== null &&
+            useCloudStore.getState().preview === null
+              ? handleContextMenuShowInData
               : undefined
           }
         />

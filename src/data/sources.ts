@@ -22,7 +22,8 @@ export interface DataSource {
   loading: boolean;
   error: string | null;
   applyEdits(diagramKey: string, edits: CellEdit[]): Promise<void>;
-  openElement(diagramId: number | null, elementId: string): void;
+  /** `readable` zooms a far-out canvas in (right-click "Show on diagram"). */
+  openElement(diagramId: number | null, elementId: string, opts?: { readable?: boolean }): void;
   reload(): Promise<void>;
   scope: 'diagram' | 'library';
   groupId: number | null;
@@ -79,9 +80,9 @@ export function useStoreDataSource(): DataSource {
   }, []);
 
   // The element is in the open diagram: back to the canvas, selected and centered.
-  const openElement = useCallback((_diagramId: number | null, elementId: string) => {
+  const openElement = useCallback((_diagramId: number | null, elementId: string, opts?: { readable?: boolean }) => {
     useCloudStore.getState().setCanvasMode('diagram');
-    focusElement(elementId);
+    focusElement(elementId, opts);
   }, []);
 
   const reload = useCallback(async () => {
@@ -134,7 +135,7 @@ function dataClientId(): string {
 export function useLibraryDataSource(
   groupId: number,
   folderId: number | null,
-  openElement: (diagramId: number | null, elementId: string) => void = noop,
+  openElement: DataSource['openElement'] = noop,
 ): DataSource {
   const [diagrams, setDiagrams] = useState<GroupDataDiagram[] | null>(null);
   const [error, setError] = useState<string | null>(null);

@@ -53,6 +53,9 @@ interface CloudState {
   /** The canvas header's Diagram | Data toggle. Back to 'diagram' whenever
    *  the canvas switches to (or away from) a library diagram. */
   canvasMode: CanvasMode;
+  /** A pending "Show in Data view": the Data view scrolls to this element's
+   *  row, then clears it. The nonce makes a repeat jump to one element new. */
+  dataFocus: { elementId: string; nonce: number } | null;
   /** Whether the version-history side panel is open. */
   historyOpen: boolean;
   /** Whether the diagram chat side panel is open. */
@@ -77,6 +80,8 @@ interface CloudState {
   setAddToLibraryOpen: (open: boolean) => void;
   setWorkspaceTab: (tab: WorkspaceTab) => void;
   setCanvasMode: (mode: CanvasMode) => void;
+  showInData: (elementId: string) => void;
+  clearDataFocus: () => void;
   setHistoryOpen: (open: boolean) => void;
   setChatOpen: (open: boolean) => void;
   setPreview: (preview: { versionId: number; createdAt: string } | null) => void;
@@ -85,6 +90,8 @@ interface CloudState {
   setSort: (sort: SortSpec) => void;
   setNewDiagramFolder: (target: { groupId: number; folderId: number } | null) => void;
 }
+
+let focusNonce = 0;
 
 export const useCloudStore = create<CloudState>((set, get) => ({
   diagramId: null,
@@ -96,6 +103,7 @@ export const useCloudStore = create<CloudState>((set, get) => ({
   addToLibraryOpen: false,
   workspaceTab: 'diagrams',
   canvasMode: 'diagram',
+  dataFocus: null,
   historyOpen: false,
   chatOpen: false,
   preview: null,
@@ -130,6 +138,9 @@ export const useCloudStore = create<CloudState>((set, get) => ({
   setAddToLibraryOpen: (addToLibraryOpen) => set({ addToLibraryOpen }),
   setWorkspaceTab: (workspaceTab) => set({ workspaceTab }),
   setCanvasMode: (canvasMode) => set({ canvasMode }),
+  showInData: (elementId) =>
+    set({ canvasMode: 'data', dataFocus: { elementId, nonce: ++focusNonce } }),
+  clearDataFocus: () => set({ dataFocus: null }),
   setHistoryOpen: (historyOpen) => set({ historyOpen }),
   setChatOpen: (chatOpen) => set({ chatOpen }),
   setPreview: (preview) => set({ preview }),

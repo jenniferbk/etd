@@ -1,13 +1,15 @@
 // The Data grid: Anna's layout (spec §3) as a plain table. Header colors,
 // widths and gray repeats follow the approved sample workbook.
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { DATA_COLUMNS, type DataColumn, type DataColumnGroup } from '../../data/columns';
 import { categoryChoices, hasCategories, kindChoices, nextCode, vocabularyFromCodebook, type MoveCode, type Vocabulary } from '../../data/vocabulary';
 import { clipCommit, moveContentCommit, type CommitVia } from '../../data/cellCommit';
 import type { CellEdit } from '../../data/edits';
+import { elementForCell } from '../../data/jump';
 import type { Codebook, DataColumnKey, DataRow, MoveCell, MoveSlot } from '../../data/types';
 import type { ArgumentType } from '../../types/elements';
 import { OpenButton, SelectEditor, TextEditor, type SelectOption } from './cells';
+import { RowMenu } from './RowMenu';
 
 // sample_generator.py GROUPFILL
 const GROUPFILL: Record<DataColumnGroup, string> = {
@@ -26,6 +28,8 @@ const RULE_ROW = '#EBEBEB'; // gridline between rows of one group
 const GRIDLINE = '#E3E3E3';
 const MISSING_RED = '#C00000';
 const MISMATCH_AMBER = '#9C5700';
+const FOCUS_FILL = '#FFF2A8'; // a row just jumped to from the diagram
+const FOCUS_MS = 1500;
 
 const HEADER_ROW1_H = 22;
 const STICKY_KEYS: DataColumnKey[] = ['seq', 'episode']; // the sample freezes panes at C3
@@ -346,10 +350,14 @@ interface RowProps {
   pendingType: 'question' | 'other' | undefined;
   codebook: Codebook | null;
   vocab: Vocabulary;
+  /** Briefly filled after a jump from the diagram. */
+  highlighted: boolean;
   actions: Omit<Ctx, 'codebook' | 'vocab' | 'pendingType'> & {
     startEdit: (key: string, col: DataColumnKey) => void;
     /** Closes the editor; `refocus` returns keyboard focus to the cell. */
     stopEdit: (key: string, col: DataColumnKey, refocus: boolean) => void;
+    /** Right-click: the row menu for this cell's element. */
+    menu: (e: ReactMouseEvent, row: DataRow, col: DataColumnKey) => void;
   };
 }
 
@@ -376,7 +384,7 @@ function rowAt(offsets: number[], y: number): number {
   return Math.max(0, lo);
 }
 
-const GridRow = memo(function GridRow({ row, seq, editingCol, pendingType, codebook, vocab, actions }: RowProps) {
+const GridRow = memo(function GridRow({ row, seq, editingCol, pendingType, codebook, vocab, highlighted, actions }: RowProps) {
   const ctx: Ctx = { ...actions, codebook, vocab, pendingType };
   const key = rowKey(row);
   const continuation = !row.firstOfGroup;
@@ -399,7 +407,8 @@ const GridRow = memo(function GridRow({ row, seq, editingCol, pendingType, codeb
           overflow: 'hidden',
           textOverflow: gray ? 'ellipsis' : undefined,
           overflowWrap: 'anywhere',
-          background: '#FFFFFF',
+          background: highlighted ? FOCUS_FILL : '#FFFFFF',
+          transition: 'background-color 300ms',
           ...(sticky ? { position: 'sticky', left: col.key === 'seq' ? 0 : 'var(--seq-w)', zIndex: 1 } : {}),
           ...(col.key === 'seq' ? { color: '#808080', textAlign: 'right' } : {}),
         };
@@ -442,6 +451,7 @@ const GridRow = memo(function GridRow({ row, seq, editingCol, pendingType, codeb
             tabIndex={editable && !editing ? 0 : undefined}
             className={`px-1! py-0.5! align-top text-[12px] leading-[16px] ${editable && !editing ? 'cursor-text hover:bg-[var(--hover)]! focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--accent)]' : ''}`}
             onClick={editable && !editing ? () => actions.startEdit(key, col.key) : undefined}
+            onContextMenu={editing ? undefined : (e) => actions.menu(e, row, col.key)}
             onKeyDown={
               editable && !editing
                 ? (e) => {
@@ -469,12 +479,15 @@ export interface DataGridProps {
   seqs: number[];
   codebook: Codebook | null;
   onEdit: (diagramKey: string, edits: CellEdit[]) => void;
-  onOpen: (diagramId: number | null, elementId: string) => void;
+  /** `readable` comes from the right-click "Show on diagram", which also zooms a far-out canvas in. */
+  onOpen: (diagramId: number | null, elementId: string, opts?: { readable?: boolean }) => void;
   /** Raw attribution speaker (the grid shows it without a "Student-" prefix). */
   speaker: (diagramKey: string, elementId: string) => string;
+  /** Scroll this row into view and highlight it briefly; a new nonce repeats the jump. */
+  focusRow?: { index: number; nonce: number };
 }
 
-export function DataGrid({ rows, seqs, codebook, onEdit, onOpen, speaker }: DataGridProps) {
+export function DataGrid({ rows, seqs, codebook, onEdit, onOpen, speaker, focusRow }: DataGridProps) {
   const [widths, setWidths] = useState<Record<string, number>>(loadWidths);
   // The open editor is tracked by row identity, never by index, so rows
   // shifting under it (live edits, reload, filters) can't retarget it.
@@ -482,7 +495,11 @@ export function DataGrid({ rows, seqs, codebook, onEdit, onOpen, speaker }: Data
   const [pending, setPendingState] = useState<Record<string, 'question' | 'other'>>({});
   const drag = useRef<{ key: string; startX: number; startW: number; w: number } | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const thead = useRef<HTMLTableSectionElement>(null);
   const tbody = useRef<HTMLTableSectionElement>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; diagramId: number | null; elementId: string } | null>(null);
+  // Tracked by row identity, like the editor, so it stays on its row as rows shift.
+  const [flashKey, setFlashKey] = useState<string | null>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportH, setViewportH] = useState(800);
   const [heights, setHeights] = useState<ReadonlyMap<string, number>>(() => new Map());
@@ -535,6 +552,47 @@ export function DataGrid({ rows, seqs, codebook, onEdit, onOpen, speaker }: Data
     if (next) setHeights(next);
   });
 
+  // The latest row offsets, for scrolls that run a frame after the render that computed them.
+  const offsetsRef = useRef(offsets);
+  useLayoutEffect(() => { offsetsRef.current = offsets; });
+
+  // A jump from the diagram: scroll the row to the middle of the grid and fill it briefly.
+  const focusNonce = focusRow?.nonce;
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || !focusRow || focusRow.index < 0 || focusRow.index >= rows.length) return;
+    const { index } = focusRow;
+    const key = rowKey(rows[index]);
+    const headH = () => thead.current?.getBoundingClientRect().height ?? 0;
+    // Puts a row whose top is at `top` (in scroll content) in the middle of the space below the sticky header.
+    const center = (top: number, rowH: number) => {
+      el.scrollTop = Math.max(0, top - headH() - Math.max(0, (el.clientHeight - headH() - rowH) / 2));
+    };
+    // First by the (partly estimated) offsets, which mounts the row; then,
+    // over a few frames while nearby rows get measured, by where it really is.
+    const o = offsetsRef.current;
+    center(headH() + o[index], o[index + 1] - o[index]);
+    let frames = 4;
+    let raf = 0;
+    const settle = () => {
+      const tr = tbody.current?.querySelector<HTMLElement>(`tr[data-key="${CSS.escape(key)}"]`);
+      if (tr) {
+        const r = tr.getBoundingClientRect();
+        center(r.top - el.getBoundingClientRect().top + el.scrollTop, r.height);
+      }
+      if (--frames > 0) raf = requestAnimationFrame(settle);
+    };
+    raf = requestAnimationFrame(settle);
+    setFlashKey(key);
+    const t = setTimeout(() => setFlashKey(null), FOCUS_MS);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(t);
+    };
+    // Only a new jump (nonce) scrolls; rows changing afterward must not pull the grid back.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusNonce]);
+
   const widthOf = useCallback((c: DataColumn) => widths[c.key] ?? toPx(c.width), [widths]);
   const totalWidth = VISIBLE.reduce((n, c) => n + widthOf(c), 0);
 
@@ -554,6 +612,12 @@ export function DataGrid({ rows, seqs, codebook, onEdit, onOpen, speaker }: Data
       speaker,
       setPending,
       editCell: (key, col) => setEditing({ key, col }),
+      menu: (e, row, col) => {
+        const elementId = elementForCell(row, col);
+        if (!elementId) return;
+        e.preventDefault();
+        setMenu({ x: e.clientX, y: e.clientY, diagramId: row.group.diagramId, elementId });
+      },
       startEdit: (key, col) => setEditing({ key, col }),
       stopEdit: (key, col, refocus) => {
         // Only close the editor that asked; a Type pick may already have opened Category.
@@ -604,6 +668,8 @@ export function DataGrid({ rows, seqs, codebook, onEdit, onOpen, speaker }: Data
     saveWidths({ ...widths, [d.key]: d.w });
   };
 
+  const closeMenu = useCallback(() => setMenu(null), []);
+
   const seqW = widthOf(VISIBLE[0]);
   const stickyLeft = (key: DataColumnKey) => (key === 'seq' ? 0 : seqW);
 
@@ -616,6 +682,7 @@ export function DataGrid({ rows, seqs, codebook, onEdit, onOpen, speaker }: Data
       pendingType={rows[i].untyped ? pending[rows[i].untyped!.id] : undefined}
       codebook={codebook}
       vocab={vocab}
+      highlighted={flashKey !== null && flashKey === rowKey(rows[i])}
       actions={actions}
     />
   );
@@ -625,7 +692,14 @@ export function DataGrid({ rows, seqs, codebook, onEdit, onOpen, speaker }: Data
   const after = editRow !== null && editRow >= end ? editRow : null;
 
   return (
-    <div ref={scroller} className="h-full overflow-auto" onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}>
+    <div
+      ref={scroller}
+      className="h-full overflow-auto"
+      onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+      // The menu is fixed at the cursor, so a scroll by the user closes it. Not
+      // onScroll: rows measured after mounting nudge scrollTop on their own.
+      onWheel={menu ? closeMenu : undefined}
+    >
     <table
       className="border-separate text-[var(--text)]"
       style={{ tableLayout: 'fixed', width: totalWidth, borderSpacing: 0, ['--seq-w' as string]: `${seqW}px` }}
@@ -633,7 +707,7 @@ export function DataGrid({ rows, seqs, codebook, onEdit, onOpen, speaker }: Data
       <colgroup>
         {VISIBLE.map((c) => <col key={c.key} style={{ width: widthOf(c) }} />)}
       </colgroup>
-      <thead>
+      <thead ref={thead}>
         <tr style={{ height: HEADER_ROW1_H }}>
           {groupCells.map((cell) => {
             const sticky = STICKY_KEYS.includes(cell.cols[0].key);
@@ -703,6 +777,14 @@ export function DataGrid({ rows, seqs, codebook, onEdit, onOpen, speaker }: Data
         {after !== null && renderRow(after)}
       </tbody>
     </table>
+    {menu && (
+      <RowMenu
+        x={menu.x}
+        y={menu.y}
+        onClose={closeMenu}
+        onShow={() => onOpen(menu.diagramId, menu.elementId, { readable: true })}
+      />
+    )}
     </div>
   );
 }
