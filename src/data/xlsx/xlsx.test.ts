@@ -515,6 +515,29 @@ describe('xlsx import', () => {
     expect(qa.subtype ?? null).toBeNull();
   });
 
+  it('kind blanked with the Category typed to what the row already shows keeps that category', async () => {
+    // Exported with qm1's kind (kq1) in "Requesting clarification"; since then kq1
+    // moved to "Requesting justification". The coder types that category and blanks
+    // the Kind: no moveCategory is needed, but the blank Kind must keep the category.
+    const buf = await editSheet(await exportOf(fresh()), (ws) => {
+      const qm1 = rowWhere(ws, 'move_id_question', 'qm1');
+      ws.getCell(qm1, col('question_category')).value = 'Requesting justification';
+      ws.getCell(qm1, col('question_kind')).value = '';
+    });
+    const cb = makeCb();
+    cb.kinds[0] = { ...cb.kinds[0], category: cb.kinds[1].category, categoryId: cb.kinds[1].categoryId };
+    const plan = planImport(await readExportWorkbook(buf), currentOf(fresh()), cb);
+    expect(plan.skipped).toEqual([]);
+    expect(plan.conflicts).toEqual([]);
+    expect(plan.changes.map((c) => [c.diagramId, c.edit])).toEqual([
+      [1, { kind: 'moveKind', moveId: 'qm1', kindId: null, categoryId: cb.kinds[1].categoryId }],
+    ]);
+    const after = applyOps(docA(), editsToOps(planToEdits(plan, () => 'diagram').get(1)!, docA()));
+    const qm1 = after.elements.find((e) => e.id === 'qm1')!;
+    expect(qm1.category).toBe(cb.kinds[1].categoryId);
+    expect(qm1.subtype ?? null).toBeNull();
+  });
+
   it('kind and category both blanked → no category and no kind', async () => {
     const buf = await editSheet(await exportOf(fresh()), (ws) => {
       const qm1 = rowWhere(ws, 'move_id_question', 'qm1');

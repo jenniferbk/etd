@@ -9,9 +9,10 @@ const norm = (k: ServerKind): CodebookKind => {
 };
 const base = (groupId: number) => `/api/groups/${groupId}/codebook`;
 
-interface ServerCodebook { kinds: ServerKind[]; categories: CodebookCategory[] }
+interface ServerCodebook { kinds: ServerKind[]; categories?: CodebookCategory[] }
 export interface CodebookLists { kinds: CodebookKind[]; categories: CodebookCategory[] }
-const lists = (r: ServerCodebook): CodebookLists => ({ kinds: r.kinds.map(norm), categories: r.categories });
+// A server not yet updated sends no categories.
+const lists = (r: ServerCodebook): CodebookLists => ({ kinds: r.kinds.map(norm), categories: r.categories ?? [] });
 
 /** A kind's category, by id or by label (the server finds or creates a label). */
 export type CategoryRef = { categoryId: string; category?: never } | { category: string; categoryId?: never };
