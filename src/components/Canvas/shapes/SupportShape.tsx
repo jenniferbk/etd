@@ -67,7 +67,7 @@ export function SupportShape({
   const foundSubtype = findSubtype(styleConfig, supportType, subtype);
   const isOrphan = supportType !== 'action' && subtype !== undefined && !foundSubtype;
   const subtypeLabel = supportType !== 'action' && subtype
-    ? (foundSubtype?.label ?? '[deleted subtype]')
+    ? (foundSubtype?.label ?? '[deleted kind]')
     : null;
   const headerLabel =
     supportType === 'action' ? '' :

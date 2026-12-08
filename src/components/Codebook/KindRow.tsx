@@ -1,14 +1,20 @@
 import { useState } from 'react';
-import type { CodebookKind, KindType } from '../../data/types';
+import type { CodebookCategory, CodebookKind, KindType } from '../../data/types';
 import { friendlyError } from '../../api/friendlyError';
+import { CategorySelect } from './CategoryRow';
 
-type Patch = { label?: string; category?: string; type?: KindType; status?: 'active' | 'retired' };
+type Patch = { label?: string; categoryId?: string; type?: KindType; status?: 'active' | 'retired' };
 
 interface KindRowProps {
   kind: CodebookKind;
   /** Name of the survivor, for a merged kind. */
   mergedIntoLabel?: string;
-  categories: string[];
+  /** Active categories of the kind's type. */
+  categories: CodebookCategory[];
+  /** The kind's own category, which may be retired. */
+  category?: CodebookCategory;
+  /** Adds a category of the kind's type and resolves to its id. */
+  onNewCategory: (label: string) => Promise<string>;
   onPatch: (patch: Patch) => Promise<void>;
   onMerge: () => void;
   /** Coded moves currently showing this kind, or null when unknown. */
@@ -18,7 +24,7 @@ interface KindRowProps {
 const btn = 'rounded-md px-2! py-1! text-xs text-[var(--text-secondary)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]';
 const field = 'rounded-md border border-[var(--border)] bg-white! px-1.5! py-1! text-[13px] text-[var(--text)]';
 
-export function KindRow({ kind, mergedIntoLabel, categories, onPatch, onMerge, countMoves }: KindRowProps) {
+export function KindRow({ kind, mergedIntoLabel, categories, category, onNewCategory, onPatch, onMerge, countMoves }: KindRowProps) {
   const [mode, setMode] = useState<'view' | 'rename' | 'category' | 'type'>('view');
   const [draft, setDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -45,7 +51,7 @@ export function KindRow({ kind, mergedIntoLabel, categories, onPatch, onMerge, c
 
   const start = (m: 'rename' | 'category' | 'type') => {
     setError(null);
-    setDraft(m === 'rename' ? kind.label : m === 'category' ? kind.category : kind.type);
+    setDraft(m === 'rename' ? kind.label : m === 'category' ? kind.categoryId : kind.type);
     setMode(m);
     if (m === 'type') {
       setMoveCount('loading');
@@ -75,29 +81,32 @@ export function KindRow({ kind, mergedIntoLabel, categories, onPatch, onMerge, c
           <span className={`text-sm font-medium ${retired ? 'text-[var(--text-secondary)]' : 'text-[var(--text)]'}`}>{kind.label}</span>
         )}
         {mode === 'category' ? (
-          <>
-            <input
-              autoFocus
-              list={`cats-${kind.id}`}
-              aria-label={`Category for ${kind.label}`}
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && draft.trim()) void run({ category: draft.trim() });
-                if (e.key === 'Escape') setMode('view');
-              }}
-              className={field}
-            />
-            <datalist id={`cats-${kind.id}`}>{categories.map((c) => <option key={c} value={c} />)}</datalist>
-          </>
+          <CategorySelect
+            autoFocus
+            ariaLabel={`Category for ${kind.label}`}
+            categories={categories}
+            current={category}
+            value={draft}
+            onChange={setDraft}
+            onNew={onNewCategory}
+            className={field}
+          />
         ) : (
-          <span className="text-xs text-[var(--text-secondary)]">{kind.category}</span>
+          <span className="text-xs text-[var(--text-secondary)]">
+            {kind.category}{category?.status === 'retired' ? ' (retired)' : ''}
+          </span>
         )}
         {merged && <span className="text-xs italic text-[var(--text-secondary)]">merged into {mergedIntoLabel ?? kind.mergedInto}.</span>}
         <span className="ml-auto flex flex-wrap items-center gap-1">
           {(mode === 'rename' || mode === 'category') ? (
             <>
-              <button className={btn} disabled={busy || !draft.trim()} onClick={() => void run(mode === 'rename' ? { label: draft.trim() } : { category: draft.trim() })}>Save</button>
+              <button
+                className={btn}
+                disabled={busy || !draft.trim() || (mode === 'category' && draft === kind.categoryId)}
+                onClick={() => void run(mode === 'rename' ? { label: draft.trim() } : { categoryId: draft })}
+              >
+                Save
+              </button>
               <button className={btn} onClick={() => setMode('view')}>Cancel</button>
             </>
           ) : (

@@ -2,12 +2,15 @@
 // so a few thousand rows stay plain text.
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { CommitVia } from '../../data/cellCommit';
+import { groupOptions } from '../../data/vocabulary';
 import { LocateFixed } from 'lucide-react';
 
 export interface SelectOption {
   value: string;
   label: string;
   disabled?: boolean;
+  /** Options with a group render under an `<optgroup>` of that label ('' = no category). */
+  group?: string;
 }
 
 const editorClass =
@@ -129,11 +132,21 @@ export function SelectEditor({
       }}
       onBlur={() => finish(() => onDismiss('blur'))}
     >
-      {options.map((o) => (
-        <option key={o.value} value={o.value} disabled={o.disabled}>
-          {o.label}
-        </option>
-      ))}
+      {groupOptions(options).map((o) =>
+        'options' in o ? (
+          <optgroup key={`group:${o.group}`} label={o.group}>
+            {o.options.map((k) => (
+              <option key={k.value} value={k.value} disabled={k.disabled}>
+                {k.label}
+              </option>
+            ))}
+          </optgroup>
+        ) : (
+          <option key={o.value} value={o.value} disabled={o.disabled}>
+            {o.label}
+          </option>
+        ),
+      )}
     </select>
   );
 }

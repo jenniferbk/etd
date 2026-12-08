@@ -311,7 +311,7 @@ function renderSupportSvg(el: SupportElement, x: number, y: number, width: numbe
   const foundSubtype = findSubtype(styleConfig, el.supportType, el.subtype);
   const isOrphan = el.supportType !== 'action' && el.subtype !== undefined && !foundSubtype;
   const subtypeLabel = el.supportType !== 'action' && el.subtype
-    ? (foundSubtype?.label ?? '[deleted subtype]')
+    ? (foundSubtype?.label ?? '[deleted kind]')
     : null;
   const supportTypeLabel = styleConfig.supportTypes[el.supportType].label;
   const contributorLabel = el.contributor === 'teacher' ? 'T' : 'S';
@@ -380,7 +380,7 @@ function renderTeacherSupportSvg(el: TeacherSupportElement, x: number, y: number
   const foundSubtype = findSubtype(styleConfig, el.supportType, el.subtype);
   const isOrphan = el.subtype !== undefined && !foundSubtype;
   const subtypeLabel = el.subtype
-    ? (foundSubtype?.label ?? '[deleted subtype]')
+    ? (foundSubtype?.label ?? '[deleted kind]')
     : null;
 
   // Rounded rectangle — header is type label, with subtype suffix when one is set.

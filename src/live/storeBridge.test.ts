@@ -123,7 +123,11 @@ describe('applyLocalOpsToStore', () => {
 });
 
 describe('applyMirroredStyleConfig', () => {
-  const cb = { groupId: 1, kinds: [{ id: 'k1', label: 'Probe', category: 'c', type: 'question', status: 'active' }] } as never;
+  const cb = {
+    groupId: 1,
+    kinds: [{ id: 'k1', label: 'Probe', category: 'c', categoryId: 'c-id', type: 'question', status: 'active' }],
+    categories: [{ id: 'c-id', label: 'c', type: 'question', status: 'active', position: 0 }],
+  } as never;
 
   it('does not add an undo step, and undo of a later edit keeps the mirrored config', () => {
     useDiagramStore.setState({ elements: [el('a', 'x')], connections: [], notes: [], selectedIds: [] });

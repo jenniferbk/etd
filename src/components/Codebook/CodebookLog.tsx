@@ -1,41 +1,13 @@
 import { useEffect, useState } from 'react';
 import { getCodebookLog, type CodebookLogEntry } from '../../api/codebook';
 import { friendlyError } from '../../api/friendlyError';
-import type { Codebook, CodebookKind } from '../../data/types';
-
-const FIELDS: (keyof CodebookKind)[] = ['label', 'category', 'type', 'status'];
-
-function asKind(v: unknown): Partial<CodebookKind> | null {
-  return v !== null && typeof v === 'object' ? (v as Partial<CodebookKind>) : null;
-}
+import type { Codebook } from '../../data/types';
+import { describeEntry } from './describeLogEntry';
 
 /** SQLite stores UTC as "YYYY-MM-DD HH:MM:SS". */
 function formatWhen(at: string): string {
   const d = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(at) ? at : `${at.replace(' ', 'T')}Z`);
   return Number.isNaN(d.getTime()) ? at : d.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
-}
-
-function describeEntry(e: CodebookLogEntry, cb: Codebook | undefined): string {
-  const before = asKind(e.before);
-  const after = asKind(e.after);
-  const labelOf = (id: string | undefined) =>
-    cb?.kinds.find((k) => k.id === id)?.label ?? id ?? 'unknown';
-  const name = after?.label ?? before?.label ?? labelOf(e.kindId ?? undefined);
-  switch (e.action) {
-    case 'add':
-      return `Added “${name}”${after?.category ? ` in ${after.category}` : ''}`;
-    case 'merge':
-      return `Merged “${name}” into “${labelOf(after?.mergedInto)}”`;
-    case 'update': {
-      const changes = FIELDS.filter((f) => before?.[f] !== after?.[f])
-        .map((f) => `${f}: ${String(before?.[f])} → ${String(after?.[f])}`);
-      return `Changed “${before?.label ?? name}” (${changes.join('; ') || 'no change'})`;
-    }
-    default: {
-      const n = (e.after as { kinds?: unknown[] } | null)?.kinds?.length;
-      return `Set up the codebook${n === undefined ? '' : ` with ${n} kind${n === 1 ? '' : 's'}`}`;
-    }
-  }
 }
 
 /** Newest first. `version` changes whenever the codebook does, to refetch. */

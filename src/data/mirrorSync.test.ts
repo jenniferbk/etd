@@ -1,14 +1,22 @@
 import { describe, it, expect, vi } from 'vitest';
-import type { Codebook, CodebookKind } from './types';
+import type { Codebook, CodebookCategory, CodebookKind } from './types';
 import type { StyleConfig, Subtype } from '../types/styleConfig';
 import { createMirrorSync, type MirrorSyncDeps } from './mirrorSync';
 
 const kind = (o: Partial<CodebookKind> & { id: string }): CodebookKind => ({
-  label: o.id, category: 'cat', type: 'question', status: 'active', position: 0, ...o,
+  label: o.id, category: 'cat', categoryId: 'cat-id', type: 'question', status: 'active', position: 0, ...o,
 });
-const cb = (kinds: CodebookKind[]): Codebook => ({ groupId: 1, kinds });
-const sc = (question: Subtype[] = [], other: Subtype[] = []): StyleConfig =>
-  ({ argumentTypes: {}, supportTypes: {}, subtypes: { question, other, action: [] } }) as unknown as StyleConfig;
+const CATEGORIES: CodebookCategory[] = [{ id: 'cat-id', label: 'cat', type: 'question', status: 'active', position: 0 }];
+const cb = (kinds: CodebookKind[]): Codebook => ({ groupId: 1, kinds, categories: CATEGORIES });
+// styleConfig as already mirrored from CATEGORIES. Kinds listed with category
+// 'cat' are mirrored ones, so they are the category's kind ids.
+const sc = (question: Subtype[] = [], other: Subtype[] = []): StyleConfig => {
+  const kindIds = question.filter((s) => s.category === 'cat').map((s) => s.id);
+  return {
+    argumentTypes: {}, supportTypes: {}, subtypes: { question, other, action: [] },
+    categories: [{ id: 'cat-id', label: 'cat', type: 'question', ...(kindIds.length ? { kindIds } : {}) }],
+  } as unknown as StyleConfig;
+};
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 /** One simulated client: its own codebook copy and styleConfig. */
@@ -61,6 +69,15 @@ describe('createMirrorSync', () => {
     expect(c.state.writes).toBe(0);
   });
 
+  it('a remote styleConfig with a stale category list refreshes the codebook', () => {
+    const stale = sc([{ id: 'q1', label: 'Q1', category: 'cat' }]);
+    stale.categories = [{ id: 'cat-id', label: 'old name', type: 'question', kindIds: ['q1'] }];
+    const c = client(cb([kind({ id: 'q1', label: 'Q1' })]), stale);
+    c.sync.styleConfigChanged(true);
+    expect(c.deps.refresh).toHaveBeenCalledTimes(1);
+    expect(c.state.writes).toBe(0);
+  });
+
   it('asks ensure once per set of unknown ids', async () => {
     const c = client(cb([kind({ id: 'q1' })]), sc([{ id: 'q1', label: 'q1', category: 'cat' }, { id: 'custom', label: 'C' }]));
     c.sync.styleConfigChanged(false);
@@ -104,5 +121,101 @@ describe('createMirrorSync', () => {
     for (let i = 0; i < 20; i += 1) await flush();
     expect(clients[0].state.writes + clients[1].state.writes).toBeLessThanOrEqual(total + 2);
     expect(clients[1].state.sc).toEqual(clients[0].state.sc);
+  });
+
+  // A tab still on the pre-1.11 bundle. Its mirror (main before categories)
+  // rebuilds question/other subtypes as { id, label, category, style?, retired? },
+  // spreads everything else through untouched, and compares only those two lists.
+  function oldMirror(styleConfig: StyleConfig, codebook: Codebook): StyleConfig {
+    const list = (existing: Subtype[], type: 'question' | 'other') => {
+      const styles = new Map(existing.map((s) => [s.id, s.style]));
+      const known = (id: string) => codebook.kinds.some((k) => k.id === id);
+      const unknown = existing.filter((s) => !known(s.id));
+      const mirrored = codebook.kinds
+        .filter((k) => k.type === type)
+        .sort((a, b) => a.position - b.position)
+        .map((k) => {
+          let cur = k;
+          const seen = new Set<string>();
+          while (cur.mergedInto !== undefined && !seen.has(cur.id)) {
+            seen.add(cur.id);
+            const next = codebook.kinds.find((x) => x.id === cur.mergedInto);
+            if (!next) break;
+            cur = next;
+          }
+          const out: Subtype = { id: k.id, label: cur.label, category: cur.category };
+          const style = styles.get(k.id);
+          if (style !== undefined) out.style = style;
+          if (k.status === 'retired' || k.mergedInto !== undefined) out.retired = true;
+          return out;
+        });
+      return [...mirrored, ...unknown];
+    };
+    const question = list(styleConfig.subtypes.question ?? [], 'question');
+    const other = list(styleConfig.subtypes.other ?? [], 'other');
+    const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+    if (same(question, styleConfig.subtypes.question) && same(other, styleConfig.subtypes.other)) return styleConfig;
+    return { ...styleConfig, subtypes: { ...styleConfig.subtypes, question, other } };
+  }
+
+  /** Same rules as createMirrorSync, with the old mirror. */
+  function oldClient(codebook: Codebook, styleConfig: StyleConfig, send: () => void) {
+    const state = { cb: codebook, sc: styleConfig, writes: 0 };
+    let refreshing = false;
+    const mirror = () => {
+      const next = oldMirror(state.sc, state.cb);
+      if (next !== state.sc) { state.sc = next; state.writes += 1; queueMicrotask(send); }
+    };
+    return {
+      state,
+      styleConfigChanged(remote: boolean) {
+        if (!remote) { mirror(); return; }
+        if (refreshing || oldMirror(state.sc, state.cb) === state.sc) return;
+        refreshing = true;
+        void Promise.resolve().then(() => { mirror(); refreshing = false; });
+      },
+    };
+  }
+
+  it('an old-bundle tab and a new-bundle tab on one diagram converge (no endless rewrite)', async () => {
+    const server = cb([kind({ id: 'q1', label: 'Q1' }), kind({ id: 'q2', label: 'Q2', position: 1 })]);
+    // Saved before this branch: subtypes only, no categories.
+    const start = {
+      argumentTypes: {}, supportTypes: {}, subtypes: { question: [{ id: 'q1', label: 'Q1', category: 'cat' }], other: [], action: [] },
+    } as unknown as StyleConfig;
+    let deliveries = 0;
+    const cap = 50; // so a ping-pong regression fails instead of hanging
+    const old = oldClient(server, start, () => {
+      if ((deliveries += 1) > cap) return;
+      fresh.state.sc = old.state.sc;
+      fresh.sync.styleConfigChanged(true);
+    });
+    const fresh: ReturnType<typeof client> = client(server, start, {
+      write: (next) => {
+        fresh.state.sc = next;
+        fresh.state.writes += 1;
+        queueMicrotask(() => {
+          if ((deliveries += 1) > cap) return;
+          old.state.sc = fresh.state.sc;
+          old.styleConfigChanged(true);
+        });
+      },
+      refresh: async () => { fresh.sync.codebookChanged(); },
+    });
+    // Both load the diagram; the new tab mirrors first, then the old one.
+    fresh.sync.styleConfigChanged(false);
+    old.styleConfigChanged(false);
+    for (let i = 0; i < 40; i += 1) await flush();
+    expect(deliveries).toBeLessThanOrEqual(4);
+    expect(fresh.state.writes + old.state.writes).toBeLessThanOrEqual(2);
+    expect(old.state.sc).toEqual(fresh.state.sc);
+    // The new tab still sees the kind → category link after the old tab's write.
+    expect(fresh.state.sc.categories).toEqual([{ id: 'cat-id', label: 'cat', type: 'question', kindIds: ['q1', 'q2'] }]);
+    // A later remote echo on either side changes nothing.
+    const writes = fresh.state.writes + old.state.writes;
+    fresh.sync.styleConfigChanged(true);
+    old.styleConfigChanged(true);
+    for (let i = 0; i < 10; i += 1) await flush();
+    expect(fresh.state.writes + old.state.writes).toBe(writes);
   });
 });

@@ -10,7 +10,9 @@ export type CellEdit =
   | { kind: 'part'; elementId: string; argumentType: Exclude<ArgumentType, 'qualifier'> }
   | { kind: 'contributor'; elementId: string; value: string }
   | { kind: 'moveType'; moveId: string; supportType: 'question' | 'other' }
-  | { kind: 'moveKind'; moveId: string; kindId: string | null };
+  | { kind: 'moveCategory'; moveId: string; categoryId: string | null; clearKind: boolean }
+  /** `categoryId`, when present, is written too (a kind carries its category). */
+  | { kind: 'moveKind'; moveId: string; kindId: string | null; categoryId?: string | null };
 
 /** Turns grid cell edits into live ops. Edits apply in order, each against the
  *  doc as updated by the earlier ones; edits naming a missing element give no op. */
@@ -75,12 +77,19 @@ export function editsToOps(edits: CellEdit[], doc: LiveDoc): Op[] {
         break;
       }
       case 'moveType':
-        if (find(e.moveId)) patch(e.moveId, { supportType: e.supportType, subtype: null });
+        // Changing the type clears both the category and the kind (spec §4.2).
+        if (find(e.moveId)) patch(e.moveId, { supportType: e.supportType, subtype: null, category: null });
         break;
+      case 'moveCategory': {
+        const el = find(e.moveId);
+        if (!el || el.supportType === 'action') break;
+        patch(e.moveId, e.clearKind ? { category: e.categoryId, subtype: null } : { category: e.categoryId });
+        break;
+      }
       case 'moveKind': {
         const el = find(e.moveId);
         if (!el || el.supportType === 'action') break;
-        patch(e.moveId, { subtype: e.kindId });
+        patch(e.moveId, e.categoryId !== undefined ? { subtype: e.kindId, category: e.categoryId } : { subtype: e.kindId });
         break;
       }
     }

@@ -16,6 +16,7 @@ describe('cloudStore view/status', () => {
       status: 'notInLibrary', addToLibraryOpen: false, workspaceTab: 'diagrams',
       preview: null, historyOpen: false, chatOpen: false, canvasMode: 'diagram',
       folderId: null, viewMode: 'grid', sort: { key: 'updatedAt', dir: 'desc' }, newDiagramFolder: null,
+      dataFocus: null,
     }),
   );
 
@@ -120,6 +121,20 @@ describe('cloudStore view/status', () => {
     useCloudStore.getState().setPreview({ versionId: 3, createdAt: '2026-08-01T00:00:00' });
     useCloudStore.getState().clearCloudTarget();
     expect(useCloudStore.getState()).toMatchObject({ historyOpen: false, preview: null });
+  });
+
+  it('showInData switches to data and sets a new focus each call', () => {
+    useCloudStore.getState().setCloudTarget(7, 1);
+    useCloudStore.getState().showInData('c1');
+    const first = useCloudStore.getState().dataFocus;
+    expect(useCloudStore.getState().canvasMode).toBe('data');
+    expect(first?.elementId).toBe('c1');
+    useCloudStore.getState().showInData('c1');
+    const second = useCloudStore.getState().dataFocus;
+    expect(second?.elementId).toBe('c1');
+    expect(second?.nonce).not.toBe(first?.nonce);
+    useCloudStore.getState().clearDataFocus();
+    expect(useCloudStore.getState().dataFocus).toBeNull();
   });
 });
 

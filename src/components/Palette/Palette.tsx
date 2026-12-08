@@ -1,7 +1,8 @@
 import { useState, useEffect, useMemo } from 'react';
 import { ChevronDown, Link2 } from 'lucide-react';
 import { useDiagramStore } from '../../store';
-import { visibleSubtypes } from '../../utils/styleResolver';
+import { kindChoices, vocabularyFromStyleConfig } from '../../data/vocabulary';
+import { PickerOptions } from '../Properties/CodePicker';
 import { useToastStore } from '../../store/toastStore';
 import type {
   ArgumentType,
@@ -51,17 +52,22 @@ export function Palette({ connectMode, onToggleConnectMode }: PaletteProps) {
     { type: 'rebuttal',  label: styleConfig.argumentTypes.rebuttal.label },
   ];
 
-  // Retired and merged kinds can't be placed; never offered, never the default.
-  const OTHER_SUBTYPES = useMemo(() => visibleSubtypes(styleConfig.subtypes.other), [styleConfig.subtypes.other]);
-  const QUESTION_SUBTYPES = useMemo(() => visibleSubtypes(styleConfig.subtypes.question), [styleConfig.subtypes.question]);
+  // Every active kind for the type, grouped by category. Retired and merged
+  // kinds can't be placed; never offered, never the default.
+  const vocabulary = useMemo(() => vocabularyFromStyleConfig(styleConfig), [styleConfig]);
+  // Without the leading "none" choice; the selects add their own "(no kind)".
+  const QUESTION_KINDS = useMemo(
+    () => kindChoices(vocabulary, 'question', undefined).filter((o) => o.value !== ''), [vocabulary]);
+  const OTHER_KINDS = useMemo(
+    () => kindChoices(vocabulary, 'other', undefined).filter((o) => o.value !== ''), [vocabulary]);
 
   const [selectedContributor, setSelectedContributor] = useState<ContributorType>('student');
   const [selectedSupportContributor, setSelectedSupportContributor] = useState<SupportContributor>('teacher');
   const [selectedOtherSubtype, setSelectedOtherSubtype] = useState<string>(
-    OTHER_SUBTYPES[0]?.id ?? ''
+    OTHER_KINDS[0]?.value ?? ''
   );
   const [selectedQuestionSubtype, setSelectedQuestionSubtype] = useState<string>(
-    QUESTION_SUBTYPES[0]?.id ?? ''
+    QUESTION_KINDS[0]?.value ?? ''
   );
   const [expandedSections, setExpandedSections] = useState({
     arguments: true,
@@ -70,17 +76,17 @@ export function Palette({ connectMode, onToggleConnectMode }: PaletteProps) {
     annotations: true,
   });
 
-  // Keep the selected subtype ids valid as the user adds/removes subtypes in Settings.
-  // Empty string means "no subtype chosen" — valid when the list is empty.
+  // Keep the selected kind ids valid as the user adds/removes kinds in Settings.
+  // Empty string means "no kind chosen" — valid when the list is empty.
   useEffect(() => {
-    const exists = OTHER_SUBTYPES.some((s) => s.id === selectedOtherSubtype);
-    if (!exists) setSelectedOtherSubtype(OTHER_SUBTYPES[0]?.id ?? '');
-  }, [OTHER_SUBTYPES, selectedOtherSubtype]);
+    const exists = OTHER_KINDS.some((o) => o.value === selectedOtherSubtype);
+    if (!exists) setSelectedOtherSubtype(OTHER_KINDS[0]?.value ?? '');
+  }, [OTHER_KINDS, selectedOtherSubtype]);
 
   useEffect(() => {
-    const exists = QUESTION_SUBTYPES.some((s) => s.id === selectedQuestionSubtype);
-    if (!exists) setSelectedQuestionSubtype(QUESTION_SUBTYPES[0]?.id ?? '');
-  }, [QUESTION_SUBTYPES, selectedQuestionSubtype]);
+    const exists = QUESTION_KINDS.some((o) => o.value === selectedQuestionSubtype);
+    if (!exists) setSelectedQuestionSubtype(QUESTION_KINDS[0]?.value ?? '');
+  }, [QUESTION_KINDS, selectedQuestionSubtype]);
 
   // Center of the visible canvas, with a little jitter so repeated clicks
   // don't stack elements exactly on top of each other.
@@ -131,6 +137,8 @@ export function Palette({ connectMode, onToggleConnectMode }: PaletteProps) {
       supportType === 'other'    ? (selectedOtherSubtype    || undefined) :
       supportType === 'question' ? (selectedQuestionSubtype || undefined) :
       undefined;
+    // A placed kind carries its category.
+    const category = subtype ? vocabulary.kinds.find((k) => k.id === subtype)?.categoryId : undefined;
     const size = supportType === 'action'
       ? { width: 140, height: 60 }
       : { width: 160, height: 50 };
@@ -139,6 +147,7 @@ export function Palette({ connectMode, onToggleConnectMode }: PaletteProps) {
       type: 'support',
       contributor: selectedSupportContributor,
       supportType,
+      ...(category ? { category } : {}),
       subtype,
       content: '',
       position: spawnAt(size),
@@ -449,7 +458,7 @@ export function Palette({ connectMode, onToggleConnectMode }: PaletteProps) {
               >
                 {styleConfig.supportTypes.question.label}
               </button>
-              {QUESTION_SUBTYPES.length > 0 && (
+              {QUESTION_KINDS.length > 0 && (
                 <select
                   value={selectedQuestionSubtype}
                   onChange={(e) => setSelectedQuestionSubtype(e.target.value)}
@@ -460,12 +469,8 @@ export function Palette({ connectMode, onToggleConnectMode }: PaletteProps) {
                     color: theme.sidebar.text,
                   }}
                 >
-                  <option value="">(no subtype)</option>
-                  {QUESTION_SUBTYPES.map((subtype) => (
-                    <option key={subtype.id} value={subtype.id}>
-                      {subtype.label}
-                    </option>
-                  ))}
+                  <option value="">(no kind)</option>
+                  <PickerOptions options={QUESTION_KINDS} />
                 </select>
               )}
             </div>
@@ -477,7 +482,7 @@ export function Palette({ connectMode, onToggleConnectMode }: PaletteProps) {
               >
                 {styleConfig.supportTypes.other.label}
               </button>
-              {OTHER_SUBTYPES.length > 0 && (
+              {OTHER_KINDS.length > 0 && (
                 <select
                   value={selectedOtherSubtype}
                   onChange={(e) => setSelectedOtherSubtype(e.target.value)}
@@ -488,12 +493,8 @@ export function Palette({ connectMode, onToggleConnectMode }: PaletteProps) {
                     color: theme.sidebar.text,
                   }}
                 >
-                  <option value="">(no subtype)</option>
-                  {OTHER_SUBTYPES.map((subtype) => (
-                    <option key={subtype.id} value={subtype.id}>
-                      {subtype.label}
-                    </option>
-                  ))}
+                  <option value="">(no kind)</option>
+                  <PickerOptions options={OTHER_KINDS} />
                 </select>
               )}
             </div>

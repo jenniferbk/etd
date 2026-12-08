@@ -1,15 +1,19 @@
 import { describe, it, expect } from 'vitest';
-import type { Codebook, CodebookKind } from './types';
+import type { Codebook, CodebookCategory, CodebookKind } from './types';
 import type { StyleConfig } from '../types/styleConfig';
 import type { LiveDoc } from '../live/ops';
 import {
   resolveKind, mirrorIntoStyleConfig, discoverKinds, findKindByLabel, activeKinds, unknownSubtypes, planCodebookAdditions,
+  resolveCategory, activeCategories, findCategoryByLabel, resolveMoveCategory,
 } from './codebook';
 
 const kind = (o: Partial<CodebookKind> & { id: string }): CodebookKind => ({
-  label: o.id, category: 'cat', type: 'question', status: 'active', position: 0, ...o,
+  label: o.id, category: 'cat', categoryId: 'cat-id', type: 'question', status: 'active', position: 0, ...o,
 });
-const cb = (kinds: CodebookKind[]): Codebook => ({ groupId: 1, kinds });
+const category = (o: Partial<CodebookCategory> & { id: string }): CodebookCategory => ({
+  label: o.id, type: 'question', status: 'active', position: 0, ...o,
+});
+const cb = (kinds: CodebookKind[], categories: CodebookCategory[] = []): Codebook => ({ groupId: 1, kinds, categories });
 
 const emptySc = (q: StyleConfig['subtypes']['question'] = [], o: StyleConfig['subtypes']['other'] = []): StyleConfig =>
   ({ argumentTypes: {}, supportTypes: {}, subtypes: { question: q, other: o, action: [{ id: 'a', label: 'A' }] } }) as unknown as StyleConfig;
@@ -24,11 +28,11 @@ describe('codebook', () => {
       kind({ id: 'b', label: 'B', category: 'c2', status: 'retired', mergedInto: 'c' }),
       kind({ id: 'c', label: 'C', category: 'c3' }),
     ]);
-    expect(resolveKind(c, 'a')).toEqual({ id: 'c', label: 'C', category: 'c3', type: 'question', retired: false, missing: false });
+    expect(resolveKind(c, 'a')).toEqual({ id: 'c', label: 'C', category: 'c3', categoryId: 'cat-id', type: 'question', retired: false, missing: false });
   });
 
   it('resolveKind marks unknown id missing', () => {
-    expect(resolveKind(cb([]), 'zzz')).toEqual({ id: 'zzz', label: 'zzz', category: '', type: 'other', retired: false, missing: true });
+    expect(resolveKind(cb([]), 'zzz')).toEqual({ id: 'zzz', label: 'zzz', category: '', categoryId: '', type: 'other', retired: false, missing: true });
   });
 
   it('activeKinds filters by type and status, ordered by position', () => {
@@ -97,6 +101,108 @@ describe('codebook', () => {
     expect(findKindByLabel(c, 'gone')).toBeUndefined();
     expect(findKindByLabel(c, 'retired')?.id).toBe('r');
     expect(findKindByLabel(c, 'retired', 'question')).toBeUndefined();
+  });
+
+  describe('categories', () => {
+    // Two question categories and one other; a kind in each question category.
+    const cats = [
+      category({ id: 'elicit', label: 'Elicit', position: 1 }),
+      category({ id: 'probe', label: 'Probe', position: 0 }),
+      category({ id: 'old', label: 'Old', status: 'retired', position: 2 }),
+      category({ id: 'disp', label: 'Displays', type: 'other', position: 3 }),
+    ];
+    const kinds = [
+      kind({ id: 'why', label: 'Why', category: 'Probe', categoryId: 'probe' }),
+      kind({ id: 'what', label: 'What', category: 'Elicit', categoryId: 'elicit' }),
+    ];
+
+    it('resolveCategory returns the category, flagging retired; unknown ids come back missing', () => {
+      const c = cb(kinds, cats);
+      expect(resolveCategory(c, 'probe')).toEqual({ id: 'probe', label: 'Probe', type: 'question', retired: false, missing: false });
+      expect(resolveCategory(c, 'old')).toMatchObject({ id: 'old', retired: true, missing: false });
+      expect(resolveCategory(c, 'nope')).toEqual({ id: 'nope', label: 'nope', type: 'other', retired: false, missing: true });
+    });
+
+    it('resolveMoveCategory: kind\'s category wins over a stored category', () => {
+      expect(resolveMoveCategory(cb(kinds, cats), { subtype: 'why', category: 'elicit' })?.id).toBe('probe');
+    });
+
+    it('resolveMoveCategory: category-only move returns its stored category', () => {
+      expect(resolveMoveCategory(cb(kinds, cats), { category: 'elicit' })).toEqual(
+        { id: 'elicit', label: 'Elicit', type: 'question', retired: false, missing: false },
+      );
+      expect(resolveMoveCategory(cb(kinds, cats), {})).toBeUndefined();
+    });
+
+    it('resolveMoveCategory: old move with kind and no category resolves from the kind', () => {
+      expect(resolveMoveCategory(cb(kinds, cats), { subtype: 'what' })).toEqual(
+        { id: 'elicit', label: 'Elicit', type: 'question', retired: false, missing: false },
+      );
+    });
+
+    it('resolveMoveCategory: after a kind is moved to another category, its moves follow', () => {
+      const move = { subtype: 'why', category: 'probe' };
+      expect(resolveMoveCategory(cb(kinds, cats), move)?.id).toBe('probe');
+      const moved = kinds.map((k) => (k.id === 'why' ? { ...k, category: 'Elicit', categoryId: 'elicit' } : k));
+      expect(resolveMoveCategory(cb(moved, cats), move)?.label).toBe('Elicit');
+    });
+
+    it('resolveMoveCategory: merged kind resolves to the survivor\'s category', () => {
+      const c = cb([...kinds, kind({ id: 'how', label: 'How', category: 'Old', categoryId: 'old', status: 'retired', mergedInto: 'what' })], cats);
+      expect(resolveMoveCategory(c, { subtype: 'how', category: 'old' })?.id).toBe('elicit');
+    });
+
+    it('activeCategories excludes retired and sorts by position', () => {
+      const c = cb(kinds, cats);
+      expect(activeCategories(c, 'question').map((x) => x.id)).toEqual(['probe', 'elicit']);
+      expect(activeCategories(c, 'other').map((x) => x.id)).toEqual(['disp']);
+    });
+
+    it('findCategoryByLabel ignores case and whitespace and filters by type', () => {
+      const c = cb(kinds, cats);
+      expect(findCategoryByLabel(c, '  pRoBe ')?.id).toBe('probe');
+      expect(findCategoryByLabel(c, 'old')?.id).toBe('old');
+      expect(findCategoryByLabel(c, 'displays', 'question')).toBeUndefined();
+      expect(findCategoryByLabel(c, 'displays', 'other')?.id).toBe('disp');
+    });
+
+    it('mirrorIntoStyleConfig writes categories with their kind ids (not on subtypes), and returns the same object when unchanged', () => {
+      const c = cb(kinds, cats);
+      const out = mirrorIntoStyleConfig(emptySc(), c);
+      expect(out.categories).toEqual([
+        { id: 'probe', label: 'Probe', type: 'question', kindIds: ['why'] },
+        { id: 'elicit', label: 'Elicit', type: 'question', kindIds: ['what'] },
+        { id: 'old', label: 'Old', type: 'question', retired: true },
+        { id: 'disp', label: 'Displays', type: 'other' },
+      ]);
+      // Subtypes keep the pre-1.11 shape, so an old tab's mirror agrees with ours.
+      expect(out.subtypes.question).toEqual([
+        { id: 'why', label: 'Why', category: 'Probe' },
+        { id: 'what', label: 'What', category: 'Elicit' },
+      ]);
+      expect(mirrorIntoStyleConfig(out, c)).toBe(out);
+      // A category rename alone is a change.
+      const renamed = cb(kinds, cats.map((x) => (x.id === 'disp' ? { ...x, label: 'Shows' } : x)));
+      const next = mirrorIntoStyleConfig(out, renamed);
+      expect(next).not.toBe(out);
+      expect(next.categories?.find((x) => x.id === 'disp')?.label).toBe('Shows');
+    });
+
+    it('mirrorIntoStyleConfig lists a merged kind under its final kind\'s category', () => {
+      const c = cb([...kinds, kind({ id: 'how', label: 'How', category: 'Old', categoryId: 'old', status: 'retired', mergedInto: 'what' })], cats);
+      const out = mirrorIntoStyleConfig(emptySc(), c);
+      expect(out.categories?.find((x) => x.id === 'elicit')?.kindIds).toEqual(['what', 'how']);
+      expect(out.categories?.find((x) => x.id === 'old')?.kindIds).toBeUndefined();
+    });
+
+    it('moving a kind to another category is a change to the category list', () => {
+      const out = mirrorIntoStyleConfig(emptySc(), cb(kinds, cats));
+      const moved = kinds.map((k) => (k.id === 'why' ? { ...k, category: 'Elicit', categoryId: 'elicit' } : k));
+      const next = mirrorIntoStyleConfig(out, cb(moved, cats));
+      expect(next).not.toBe(out);
+      expect(next.categories?.find((x) => x.id === 'elicit')?.kindIds).toEqual(['why', 'what']);
+      expect(next.categories?.find((x) => x.id === 'probe')?.kindIds).toBeUndefined();
+    });
   });
 
   describe('planCodebookAdditions', () => {

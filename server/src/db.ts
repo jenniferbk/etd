@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { ensureCategory, type CategoryType } from './codebookCategories.js';
 
 export type Db = Database.Database;
 
@@ -60,6 +61,15 @@ CREATE TABLE IF NOT EXISTS codebook_kinds (
   type TEXT NOT NULL CHECK (type IN ('question','other')),
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','retired')),
   merged_into TEXT,
+  position INTEGER NOT NULL,
+  PRIMARY KEY (group_id, id)
+);
+CREATE TABLE IF NOT EXISTS codebook_categories (
+  group_id INTEGER NOT NULL REFERENCES groups(id),
+  id TEXT NOT NULL,
+  label TEXT NOT NULL,
+  type TEXT NOT NULL CHECK (type IN ('question','other')),
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','retired')),
   position INTEGER NOT NULL,
   PRIMARY KEY (group_id, id)
 );
@@ -131,4 +141,21 @@ function migrate(db: Db): void {
   );
   if (!versionCols.has('auto')) db.exec('ALTER TABLE diagram_versions ADD COLUMN auto INTEGER NOT NULL DEFAULT 0');
   if (!versionCols.has('saved_at')) db.exec('ALTER TABLE diagram_versions ADD COLUMN saved_at TEXT');
+  // Codebook categories: kinds reference a category row by id. The legacy
+  // `category` text column stays (NOT NULL) and is kept in step on writes, but
+  // the label is always read through codebook_categories. Kinds without a
+  // category id get one category per distinct (group, type, label).
+  const kindCols = new Set(
+    (db.prepare('PRAGMA table_info(codebook_kinds)').all() as { name: string }[]).map((c) => c.name),
+  );
+  if (!kindCols.has('category_id')) db.exec('ALTER TABLE codebook_kinds ADD COLUMN category_id TEXT');
+  const unlinked = db
+    .prepare('SELECT group_id, id, type, category FROM codebook_kinds WHERE category_id IS NULL ORDER BY group_id, position, id')
+    .all() as { group_id: number; id: string; type: CategoryType; category: string }[];
+  if (unlinked.length > 0) {
+    const link = db.prepare('UPDATE codebook_kinds SET category_id = ? WHERE group_id = ? AND id = ?');
+    db.transaction(() => {
+      for (const k of unlinked) link.run(ensureCategory(db, k.group_id, k.type, k.category), k.group_id, k.id);
+    })();
+  }
 }

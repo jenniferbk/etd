@@ -32,7 +32,7 @@ export function SubtypeListEditor({ supportType, config, onChange }: SubtypeList
 
   const handleAdd = () => {
     const id = generateUuid();
-    updateSubtypes([...list, { id, label: 'New subtype' }]);
+    updateSubtypes([...list, { id, label: 'New kind' }]);
   };
 
   const handleRename = (id: string, label: string) => {
@@ -52,7 +52,7 @@ export function SubtypeListEditor({ supportType, config, onChange }: SubtypeList
     const useCount = countUsesForId(id);
     if (useCount > 0) {
       const ok = window.confirm(
-        `This subtype is used by ${useCount} element${useCount === 1 ? '' : 's'}. Deleting it will leave them with no assigned subtype. Continue?`
+        `This kind is used by ${useCount} element${useCount === 1 ? '' : 's'}. Deleting it will leave them with no assigned kind. Continue?`
       );
       if (!ok) return;
     }
@@ -68,7 +68,7 @@ export function SubtypeListEditor({ supportType, config, onChange }: SubtypeList
 
   const handleResetSubtypes = () => {
     const ok = window.confirm(
-      `Replace your custom ${typeLabel.toLowerCase()} subtypes with the defaults? Elements using removed subtypes will be orphaned.`
+      `Replace your custom ${typeLabel.toLowerCase()} kinds with the defaults? Elements using removed kinds will be orphaned.`
     );
     if (!ok) return;
     updateSubtypes(defaults);
@@ -81,7 +81,7 @@ export function SubtypeListEditor({ supportType, config, onChange }: SubtypeList
           className="text-sm font-semibold uppercase tracking-wider"
           style={{ color: theme.sidebar.text }}
         >
-          {typeLabel} Subtypes
+          {typeLabel} Kinds
         </h3>
         {!managed && (
           <button
@@ -89,7 +89,7 @@ export function SubtypeListEditor({ supportType, config, onChange }: SubtypeList
             className="text-xs underline"
             style={{ color: theme.sidebar.muted }}
           >
-            Reset subtypes to defaults
+            Reset kinds to defaults
           </button>
         )}
       </div>
@@ -111,9 +111,9 @@ export function SubtypeListEditor({ supportType, config, onChange }: SubtypeList
       )}
 
       <div className="text-xs" style={{ color: theme.sidebar.muted }}>
-        Subtypes appear in the palette dropdown and the transcript-line object-type selector.
-        {!managed && 'Renaming a subtype updates every element that uses it. Deleting one orphans those elements. '}
-        A subtype can override the {typeLabel.toLowerCase()} shape and fill; "Type default" uses the {typeLabel} style.
+        Kinds appear in the palette dropdown and the transcript-line object-type selector.
+        {!managed && 'Renaming a kind updates every element that uses it. Deleting one orphans those elements. '}
+        A kind can override the {typeLabel.toLowerCase()} shape and fill; "Type default" uses the {typeLabel} style.
       </div>
 
       <div className="space-y-1">
@@ -139,7 +139,7 @@ export function SubtypeListEditor({ supportType, config, onChange }: SubtypeList
           className="flex items-center gap-2 px-3 py-2 text-sm rounded"
           style={{ backgroundColor: theme.sidebar.surface, color: theme.sidebar.text }}
         >
-          <Plus size={14} /> Add subtype
+          <Plus size={14} /> Add kind
         </button>
       )}
     </div>
@@ -224,7 +224,7 @@ function SubtypeRow({ subtype, index, useCount, readOnly, typeFill, onRename, on
       <button
         onClick={() => onRemove(subtype.id)}
         className="p-1 rounded transition-colors"
-        aria-label={`Remove subtype ${subtype.label}`}
+        aria-label={`Remove kind ${subtype.label}`}
         onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = theme.sidebar.hover; }}
         onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; }}
       >
@@ -243,7 +243,7 @@ function SubtypeRow({ subtype, index, useCount, readOnly, typeFill, onRename, on
               void _drop;
               onStyleChange(subtype.id, v === '' ? rest : { ...rest, borderShape: v });
             }}
-            aria-label={`Shape for subtype ${subtype.label}`}
+            aria-label={`Shape for kind ${subtype.label}`}
             className="px-1 py-0.5 rounded"
             style={fieldStyle}
           >
@@ -258,7 +258,7 @@ function SubtypeRow({ subtype, index, useCount, readOnly, typeFill, onRename, on
             type="color"
             value={style.backgroundColor ?? typeFill}
             onChange={(e) => onStyleChange(subtype.id, { ...style, backgroundColor: e.target.value.toUpperCase() })}
-            aria-label={`Fill color for subtype ${subtype.label}`}
+            aria-label={`Fill color for kind ${subtype.label}`}
             className="w-6 h-6 rounded cursor-pointer"
             style={{ backgroundColor: 'transparent' }}
           />

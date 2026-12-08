@@ -90,6 +90,7 @@ describe('buildGroups', () => {
     expect(groups.map((g) => g.key).sort()).toEqual(['c1', 'd1', 'q2']);
     const c1 = groups.find((g) => g.key === 'c1')!;
     expect(c1.component?.qualifier).toBe('probably');
+    expect(groups.find((g) => g.key === 'd1')!.component?.qualifierIds).toEqual([]);
     expect(c1.moves.question.map((m) => m.id)).toEqual(['m1']);
     expect(groups.find((g) => g.key === 'q2')!.component?.part).toBe('Q');
   });
@@ -117,7 +118,11 @@ describe('buildGroups', () => {
   });
 
   it('builds links, notes, and resolves kinds only with a codebook', () => {
-    const cb: Codebook = { groupId: 1, kinds: [{ id: 'k', label: 'Probe', category: 'Elicit', type: 'question', status: 'active', position: 0 }] };
+    const cb: Codebook = {
+      groupId: 1,
+      kinds: [{ id: 'k', label: 'Probe', category: 'Elicit', categoryId: 'elicit', type: 'question', status: 'active', position: 0 }],
+      categories: [{ id: 'elicit', label: 'Elicit', type: 'question', status: 'active', position: 0 }],
+    };
     const d = doc(
       [arg('d1', 'data', { label: 'Data 1' }), arg('c1', 'claim', { label: 'Claim 1' }), move('m1', 'question', 'c1', { subtype: 'k' })],
       [
@@ -133,6 +138,43 @@ describe('buildGroups', () => {
     expect(groups.find((g) => g.key === 'c1')!.component!.links).toBe('→ link Data 1→Claim 1');
     expect(groups.find((g) => g.key === 'c1')!.moves.question[0].kind?.label).toBe('Probe');
     expect(buildGroups(input(d), null).find((g) => g.key === 'c1')!.moves.question[0].kind).toBeUndefined();
+  });
+
+  it("a move's category resolves from its kind, or from its stored category when it has no kind", () => {
+    const cb: Codebook = {
+      groupId: 1,
+      kinds: [{ id: 'k', label: 'Probe', category: 'Elicit', categoryId: 'elicit', type: 'question', status: 'active', position: 0 }],
+      categories: [
+        { id: 'elicit', label: 'Elicit', type: 'question', status: 'active', position: 0 },
+        { id: 'press', label: 'Press', type: 'question', status: 'active', position: 1 },
+      ],
+    };
+    const d = doc([
+      arg('c1', 'claim'),
+      move('m1', 'question', 'c1', { subtype: 'k', category: 'press', ...at('1:00') }), // the kind's category wins
+      move('m2', 'question', 'c1', { category: 'press', ...at('2:00') }), // category only
+      move('m3', 'question', 'c1', at('3:00')), // neither
+      move('m4', 'question', 'c1', { category: 'gone', ...at('4:00') }),
+    ]);
+    const q = buildGroups(input(d), cb)[0].moves.question;
+    expect(q.map((m) => m.category?.id)).toEqual(['elicit', 'press', undefined, 'gone']);
+    expect(q[1].category).toEqual({ id: 'press', label: 'Press', type: 'question', retired: false, missing: false });
+    expect(q[3].category?.missing).toBe(true);
+    expect(buildGroups(input(d), null)[0].moves.question[1].category).toBeUndefined();
+  });
+
+  it('ComponentCell.qualifierIds lists the folded qualifiers', () => {
+    const d = doc(
+      [
+        arg('d1', 'data'), arg('c1', 'claim'),
+        arg('q1', 'qualifier', { content: 'probably', attachedTo: { connectionId: 'k1', position: 0.3 } }),
+        arg('q2', 'qualifier', { content: 'maybe', attachedTo: { connectionId: 'k1', position: 0.6 } }),
+      ],
+      [{ id: 'k1', from: 'd1', to: 'c1', type: 'support' }],
+    );
+    const c1 = buildGroups(input(d), null).find((g) => g.key === 'c1')!.component!;
+    expect(c1.qualifierIds).toEqual(['q1', 'q2']);
+    expect(c1.qualifier).toBe('probably; maybe');
   });
 });
 
@@ -161,7 +203,7 @@ describe('DATA_COLUMNS', () => {
     expect(DATA_COLUMNS[8].header).toBe('Content of component');
     expect(DATA_COLUMNS.filter((c) => !c.hidden).map((c) => c.header)).toEqual([
       '#', 'Episode', 'Clip', 'Status', 'SG/WC', 'Discipline', 'Part', 'Contributor', 'Content of component', 'Who', 'Time', 'Qualifier',
-      'Move', 'By', 'Type', 'Kind', 'Category', 'Question', 'By', 'Kind', 'Category', 'Other', 'By', 'Kind', 'Category', 'Links to', 'Note',
+      'Move', 'By', 'Type', 'Category', 'Kind', 'Question', 'By', 'Category', 'Kind', 'Other', 'By', 'Category', 'Kind', 'Links to', 'Note',
     ]);
     expect(DATA_COLUMNS.filter((c) => c.hidden).map((c) => c.key)).toEqual([
       'component_id', 'move_id_untyped', 'move_id_question', 'move_id_other', 'diagram_id', 'first_row_of_component',

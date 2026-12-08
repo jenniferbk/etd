@@ -3,7 +3,7 @@ import type { LiveDoc } from '../live/ops';
 import type { ArgumentElement, SupportElement } from '../types/elements';
 import type { Connection } from '../types/connections';
 import type { AnalyticNote } from '../types/notes';
-import { resolveKind } from './codebook';
+import { resolveKind, resolveMoveCategory } from './codebook';
 
 const PART = { data: 'D', claim: 'C', warrant: 'W', backing: 'B', qualifier: 'Q', rebuttal: 'R' } as const;
 
@@ -53,6 +53,8 @@ function moveCell(m: SupportElement, cb: Codebook | null): MoveCell {
     supportType,
   };
   if (m.subtype && cb) cell.kind = resolveKind(cb, m.subtype);
+  const category = cb ? resolveMoveCategory(cb, m) : undefined;
+  if (category) cell.category = category;
   return cell;
 }
 
@@ -75,11 +77,13 @@ export function buildGroups(input: DiagramDocInput, cb: Codebook | null): Compon
 
   const comps = args.filter((e) => !fold.has(e.id));
   const acc = new Map(
-    comps.map((e) => [e.id, { el: e, qual: [] as string[], links: [] as string[], notes: [] as string[], moves: { untyped: [], question: [], other: [] } as Record<MoveSlot, MoveCell[]> }]),
+    comps.map((e) => [e.id, { el: e, qual: [] as string[], qualIds: [] as string[], links: [] as string[], notes: [] as string[], moves: { untyped: [], question: [], other: [] } as Record<MoveSlot, MoveCell[]> }]),
   );
   for (const [qid, target] of fold) {
     const g = acc.get(target);
-    if (g) g.qual.push(String((els.get(qid) as { content?: string }).content ?? '').trim());
+    if (!g) continue;
+    g.qual.push(String((els.get(qid) as { content?: string }).content ?? '').trim());
+    g.qualIds.push(qid);
   }
   for (const c of conns.values()) {
     const g = acc.get(c.from);
@@ -145,6 +149,7 @@ export function buildGroups(input: DiagramDocInput, cb: Codebook | null): Compon
       who: speakerOf(e),
       time: timeOf(e),
       qualifier: g.qual.join('; '),
+      qualifierIds: g.qualIds,
       links: g.links.join('; '),
       note: g.notes.join(' | '),
     };

@@ -1,18 +1,20 @@
 // Export all (spec §6.1): the Data sheet in the approved layout, the Codebook
-// sheet with the defined names its dropdowns and formulas use, and a
+// sheet with the defined names its dropdowns use, and a
 // veryHidden `_etd` sheet holding what import needs to tell what a coder
 // changed. Mirrors docs/superpowers/specs/2026-11-16-data-view/sample_generator.py.
+// Format 2 (2026-12-07 spec §4.3): Category is a plain, editable value, and
+// Category and Kind use plain dropdowns (no INDIRECT).
 import type { Workbook, Worksheet, Style } from 'exceljs';
 import { DATA_COLUMNS, type DataColumnGroup } from '../columns';
 import { toRows } from '../buildRows';
-import type { Codebook, CodebookKind, ComponentGroup, DataColumnKey, DataRow, MoveCell, MoveSlot } from '../types';
+import type { Codebook, CodebookCategory, CodebookKind, ComponentGroup, DataColumnKey, DataRow, MoveCell, MoveSlot } from '../types';
 import type { EpisodeFields } from '../../types/episode';
 
 export const DATA_SHEET = 'Data';
 export const CODEBOOK_SHEET = 'Codebook';
 export const META_SHEET = '_etd';
 export const META_MAGIC = 'etd-data-export';
-export const META_FORMAT = 1;
+export const META_FORMAT = 2;
 /** First row of `key | originalValue | originalLabel` entries in `_etd`. */
 export const META_FIRST_KEY_ROW = 5;
 export const FIRST_DATA_ROW = 3;
@@ -24,6 +26,7 @@ export const metaKey = {
   version: (diagramId: number) => `diagram:${diagramId}:version`,
   episode: (diagramId: number, field: EpisodeField) => `episode:${diagramId}:${field}`,
   moveType: (diagramId: number, moveId: string) => `move:${diagramId}:${moveId}:type`,
+  moveCategory: (diagramId: number, moveId: string) => `move:${diagramId}:${moveId}:category`,
   moveKind: (diagramId: number, moveId: string) => `move:${diagramId}:${moveId}:kind`,
 };
 
@@ -86,8 +89,9 @@ const MOVE_COLS: Record<MoveSlot, { move: DataColumnKey; by: DataColumnKey; kind
 export const SLOT_COLUMNS = MOVE_COLS;
 
 const kindLabel = (m: MoveCell | undefined) => m?.kind?.label ?? '';
-const kindCategory = (m: MoveCell | undefined) =>
-  !m?.kind ? '' : m.kind.missing ? NOT_IN_CODEBOOK : m.kind.category;
+/** What the Category cell shows: the label, as the Data view does. */
+const categoryLabel = (m: MoveCell | undefined) =>
+  !m?.category ? '' : m.category.missing ? NOT_IN_CODEBOOK : m.category.label;
 
 function rowValues(row: DataRow): Partial<Record<DataColumnKey, string | number>> {
   const g = row.group;
@@ -116,6 +120,7 @@ function rowValues(row: DataRow): Partial<Record<DataColumnKey, string | number>
     const k = MOVE_COLS[slot];
     v[k.move] = m.text;
     v[k.by] = m.by;
+    v[k.category] = categoryLabel(m);
     v[k.kind] = kindLabel(m);
     v[k.id] = m.id;
   }
@@ -154,15 +159,6 @@ function writeDataSheet(ws: Worksheet, rows: DataRow[]) {
       const repeatCell = DATA_COLUMNS[j].repeats && !row.firstOfGroup;
       cell.alignment = { wrapText: !repeatCell, vertical: 'top' };
     });
-    // Kind/Category: Category is never stored; it is a lookup against the Codebook sheet.
-    for (const slot of ['untyped', 'question', 'other'] as const) {
-      const k = MOVE_COLS[slot];
-      const kc = `${L(k.kind)}${r}`;
-      ws.getCell(`${L(k.category)}${r}`).value = {
-        formula: `IF(${kc}="","",IFERROR(VLOOKUP(${kc},CodebookTable,2,FALSE),"${NOT_IN_CODEBOOK}"))`,
-        result: kindCategory(row[slot]),
-      };
-    }
     // A blank Clip shows the info-box suggestion, gray italic.
     if (!row.group.episode.clip && row.group.clipSuggestion) {
       ws.getCell(`${L('clip')}${r}`).font = { ...FONT, italic: true, color: { argb: 'FF808080' } };
@@ -204,40 +200,62 @@ function writeDataSheet(ws: Worksheet, rows: DataRow[]) {
   // Dropdowns. `dataValidations` is exceljs's range-keyed internal model (not in its
   // typings); this relies on the pinned exceljs 4.4.0 — re-check on any upgrade.
   const dvs = (ws as unknown as { dataValidations: { add(range: string, dv: object): void } }).dataValidations;
-  const list = (key: DataColumnKey, formula: string, showErrorMessage = true) =>
+  const list = (key: DataColumnKey, formula: string) =>
     dvs.add(`${L(key)}${FIRST_DATA_ROW}:${L(key)}${last}`, {
-      type: 'list', allowBlank: true, showErrorMessage, formulae: [formula],
+      type: 'list', allowBlank: true, showErrorMessage: true, formulae: [formula],
     });
   list('untyped_type', '"Question,Other"');
+  // Plain lists, never dependent on each other (fragile in Mac Excel); import catches mismatches.
+  list('untyped_category', 'AllCategories');
+  list('untyped_kind', 'AllKinds');
+  list('question_category', 'QuestionCategories');
   list('question_kind', 'QuestionKinds');
+  list('other_category', 'OtherCategories');
   list('other_kind', 'OtherKinds');
   list('sgwc', '"SG,WC"');
   list('status', '"vetted,not vetted"');
-  list('untyped_kind', `INDIRECT(${L('untyped_type')}${FIRST_DATA_ROW}&"Kinds")`, false);
+}
+
+/** Active question entries, active other entries, then retired ones (question first). */
+function codebookOrder<T extends { type: 'question' | 'other'; status: 'active' | 'retired'; position: number }>(items: T[]) {
+  const byPos = (a: T, b: T) => a.position - b.position;
+  const active = (t: 'question' | 'other') => items.filter((k) => k.type === t && k.status === 'active').sort(byPos);
+  const retired = items
+    .filter((k) => k.status === 'retired')
+    .sort((a, b) => (a.type === b.type ? byPos(a, b) : a.type === 'question' ? -1 : 1));
+  return { q: active('question'), o: active('other'), retired };
 }
 
 function writeCodebookSheet(wb: Workbook, ws: Worksheet, cb: Codebook) {
-  ws.addRow(['Kind', 'Category', 'Type', 'Status']).font = { ...FONT, bold: true };
-  const live = cb.kinds.filter((k) => k.mergedInto === undefined);
-  const byPos = (a: CodebookKind, b: CodebookKind) => a.position - b.position;
-  const active = (t: 'question' | 'other') => live.filter((k) => k.type === t && k.status === 'active').sort(byPos);
-  const q = active('question');
-  const o = active('other');
-  const retired = live
-    .filter((k) => k.status === 'retired')
-    .sort((a, b) => (a.type === b.type ? byPos(a, b) : a.type === 'question' ? -1 : 1));
-  for (const k of q) ws.addRow([k.label, k.category, TYPE_LABEL.question, 'active']);
-  for (const k of o) ws.addRow([k.label, k.category, TYPE_LABEL.other, 'active']);
-  for (const k of retired) ws.addRow([k.label, k.category, TYPE_LABEL[k.type], 'retired']);
-  [22, 28, 10, 10].forEach((w, i) => { ws.getColumn(i + 1).width = w; });
+  // Kinds in A–D, categories in F–H; column E stays blank.
+  const put = (r: number, c: number, values: string[]) => {
+    const row = ws.getRow(r);
+    values.forEach((v, j) => { row.getCell(c + j).value = v; });
+  };
+  put(1, 1, ['Kind', 'Category', 'Type', 'Status']);
+  put(1, 6, ['Category', 'Type', 'Status']);
+  ws.getRow(1).font = { ...FONT, bold: true };
+
+  const kinds = codebookOrder(cb.kinds.filter((k) => k.mergedInto === undefined));
+  [...kinds.q, ...kinds.o, ...kinds.retired].forEach((k: CodebookKind, i) => {
+    put(2 + i, 1, [k.label, k.category, TYPE_LABEL[k.type], k.status]);
+  });
+  const cats = codebookOrder(cb.categories);
+  [...cats.q, ...cats.o, ...cats.retired].forEach((c: CodebookCategory, i) => {
+    put(2 + i, 6, [c.label, TYPE_LABEL[c.type], c.status]);
+  });
+  [22, 28, 10, 10, 3, 28, 10, 10].forEach((w, i) => { ws.getColumn(i + 1).width = w; });
 
   // An empty list still needs a valid range; point it at a blank cell.
-  const EMPTY = `${CODEBOOK_SHEET}!$H$1`;
-  const range = (from: number, count: number, toCol = 'A') =>
-    count === 0 ? EMPTY : `${CODEBOOK_SHEET}!$A$${from}:$${toCol}$${from + count - 1}`;
-  wb.definedNames.add(range(2, q.length + o.length + retired.length, 'C'), 'CodebookTable');
-  wb.definedNames.add(range(2, q.length), 'QuestionKinds');
-  wb.definedNames.add(range(2 + q.length, o.length), 'OtherKinds');
+  const EMPTY = `${CODEBOOK_SHEET}!$E$1`;
+  const range = (col: 'A' | 'F', from: number, count: number) =>
+    count === 0 ? EMPTY : `${CODEBOOK_SHEET}!$${col}$${from}:$${col}$${from + count - 1}`;
+  wb.definedNames.add(range('A', 2, kinds.q.length), 'QuestionKinds');
+  wb.definedNames.add(range('A', 2 + kinds.q.length, kinds.o.length), 'OtherKinds');
+  wb.definedNames.add(range('A', 2, kinds.q.length + kinds.o.length), 'AllKinds');
+  wb.definedNames.add(range('F', 2, cats.q.length), 'QuestionCategories');
+  wb.definedNames.add(range('F', 2 + cats.q.length, cats.o.length), 'OtherCategories');
+  wb.definedNames.add(range('F', 2, cats.q.length + cats.o.length), 'AllCategories');
 }
 
 function writeMetaSheet(
@@ -274,6 +292,7 @@ function writeMetaSheet(
     for (const slot of ['untyped', 'question', 'other'] as const) {
       for (const m of g.moves[slot]) {
         put(metaKey.moveType(id, m.id), m.supportType);
+        put(metaKey.moveCategory(id, m.id), m.category?.id ?? '', categoryLabel(m));
         put(metaKey.moveKind(id, m.id), m.kind?.id ?? '', kindLabel(m));
       }
     }

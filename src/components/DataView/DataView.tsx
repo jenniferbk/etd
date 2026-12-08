@@ -1,7 +1,8 @@
-import { useCallback, useDeferredValue, useMemo, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { buildDataset, toRows } from '../../data/buildRows';
 import { filterGroups, sortGroups, type GroupFilter } from '../../data/groupView';
 import type { CellEdit } from '../../data/edits';
+import { rowIndexForElement } from '../../data/jump';
 import type { DataSource } from '../../data/sources';
 import type { ComponentGroup } from '../../data/types';
 import { useCloudStore } from '../../store/cloudStore';
@@ -58,6 +59,32 @@ export function DataView({ source }: { source: DataSource }) {
     }
     return { rows, seqs, groupCount: shown.length };
   }, [groups, deferredFilter, deferredSort, firstSeq]);
+
+  // "Show in Data view" from the canvas (this diagram's grid only): find the
+  // element's row; when a filter hides it, clear the filter and try again
+  // once the rows catch up.
+  const dataFocus = useCloudStore((s) => (source.scope === 'diagram' ? s.dataFocus : null));
+  const [focusRow, setFocusRow] = useState<{ index: number; nonce: number } | undefined>(undefined);
+  // The grid unmounts with no rows; drop a finished jump so a remounted grid doesn't replay it.
+  if (focusRow && rows.length === 0) setFocusRow(undefined);
+  useEffect(() => {
+    if (!dataFocus) return;
+    const { clearDataFocus } = useCloudStore.getState();
+    const index = rowIndexForElement(rows, dataFocus.elementId);
+    if (index >= 0) {
+      setFocusRow({ index, nonce: dataFocus.nonce });
+      clearDataFocus();
+      return;
+    }
+    // The shown rows are still from an older filter; wait for them.
+    if (deferredFilter !== filter) return;
+    if (Object.keys(filter).length > 0 && rowIndexForElement(toRows(groups), dataFocus.elementId) >= 0) {
+      setFilter({});
+      useToastStore.getState().addToast('info', 'Filters cleared to show this row.');
+      return;
+    }
+    clearDataFocus();
+  }, [dataFocus, rows, groups, filter, deferredFilter]);
 
   // Raw speakers by element, so editing Who/By keeps any "Student-" prefix the grid hides.
   const speakers = useMemo(() => {
@@ -155,7 +182,15 @@ export function DataView({ source }: { source: DataSource }) {
   } else {
     isGrid = true;
     body = (
-      <DataGrid rows={rows} seqs={seqs} codebook={codebook} onEdit={onEdit} onOpen={openElement} speaker={speaker} />
+      <DataGrid
+        rows={rows}
+        seqs={seqs}
+        codebook={codebook}
+        onEdit={onEdit}
+        onOpen={openElement}
+        speaker={speaker}
+        focusRow={focusRow}
+      />
     );
   }
 

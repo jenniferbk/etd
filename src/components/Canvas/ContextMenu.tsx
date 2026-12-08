@@ -14,6 +14,8 @@ import {
   RotateCcw,
   Group,
   Ungroup,
+  Tag,
+  Table2,
 } from 'lucide-react';
 import { theme } from '../../utils/theme';
 import type {
@@ -38,6 +40,8 @@ interface ContextMenuProps {
   onChangeSupportContributor?: (contributor: SupportContributor) => void;
   onConvertToArgument?: (argumentType: ArgumentType) => void;
   onConvertToSupport?: (supportType: SupportType) => void;
+  /** Opens the Type → Category → Kind picker; present for responsive moves. */
+  onCodeMove?: () => void;
   onAddImage?: () => void;
   /** Present only when elementType === 'connection'. */
   connectionType?: ConnectionType;
@@ -53,6 +57,9 @@ interface ContextMenuProps {
   isContainer?: boolean;
   /** Present only for argument elements that can become containers. */
   onToggleContainer?: () => void;
+  /** Jumps to the element's row in this diagram's Data view; present for
+   *  argument elements and responsive moves of a library diagram. */
+  onShowInData?: () => void;
 }
 
 export function ContextMenu({
@@ -68,6 +75,7 @@ export function ContextMenu({
   onChangeSupportContributor,
   onConvertToArgument,
   onConvertToSupport,
+  onCodeMove,
   onAddImage,
   connectionType,
   onToggleCounterclaim,
@@ -78,6 +86,7 @@ export function ContextMenu({
   onResetArrowhead,
   isContainer,
   onToggleContainer,
+  onShowInData,
 }: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -148,6 +157,26 @@ export function ContextMenu({
         color: theme.sidebar.text,
       }}
     >
+      {/* Show in Data view (elements that have a row in the grid) */}
+      {(elementType === 'argument' || elementType === 'support' || elementType === 'teacherSupport') && onShowInData && (
+        <>
+          <button
+            onClick={() => {
+              onShowInData();
+              onClose();
+            }}
+            className={menuItemClass}
+          >
+            <Table2 size={16} />
+            Show in Data view
+          </button>
+          <div
+            className="my-1 border-t"
+            style={{ borderColor: theme.sidebar.border }}
+          />
+        </>
+      )}
+
       {/* Duplicate */}
       {elementType !== 'connection' && (
         <button
@@ -358,7 +387,7 @@ export function ContextMenu({
 
       {/* Change Type (unified section for argument, support, and teacherSupport) */}
       {(elementType === 'argument' || elementType === 'support' || elementType === 'teacherSupport') &&
-       (onConvertToArgument || onConvertToSupport) && (
+       (onConvertToArgument || onConvertToSupport || onCodeMove) && (
         <>
           <div
             className="my-1 border-t"
@@ -399,16 +428,16 @@ export function ContextMenu({
             </>
           ) : (
             <>
-              {/* Within-group: support types */}
-              {onConvertToSupport && SUPPORT_TYPES_FOR_CONVERT.map(({ type, label }) => (
+              {/* Within-group: the move's code, in the picker popover */}
+              {onCodeMove && (
                 <button
-                  key={`sup-${type}`}
-                  onClick={() => { onConvertToSupport(type); onClose(); }}
+                  onClick={() => { onCodeMove(); onClose(); }}
                   className={`${menuItemClass} pl-6`}
                 >
-                  {label}
+                  <Tag size={14} />
+                  Code move…
                 </button>
-              ))}
+              )}
               <div
                 className="mx-3 my-0.5 border-t opacity-50"
                 style={{ borderColor: theme.sidebar.border }}

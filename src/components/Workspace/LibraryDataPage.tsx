@@ -44,7 +44,7 @@ export function LibraryDataPage({ groupId }: { groupId: number }) {
     return () => { cancelled = true; };
   }, [groupId]);
 
-  const openElement = useCallback((diagramId: number | null, elementId: string) => {
+  const openElement = useCallback((diagramId: number | null, elementId: string, opts?: { readable?: boolean }) => {
     if (diagramId === null) return;
     // Leaving the canvas keeps its diagram loaded (← only switches views), and
     // going back restarts the live session, which brings it up to date. So
@@ -53,11 +53,11 @@ export function LibraryDataPage({ groupId }: { groupId: number }) {
     if (cloud.diagramId === diagramId && cloud.preview === null) {
       cloud.setView('canvas');
       cloud.setCanvasMode('diagram');
-      focusElement(elementId);
+      focusElement(elementId, opts);
       return;
     }
     void (async () => {
-      if (await openLibraryDiagram(diagramId)) focusElement(elementId);
+      if (await openLibraryDiagram(diagramId)) focusElement(elementId, opts);
     })();
   }, []);
 
