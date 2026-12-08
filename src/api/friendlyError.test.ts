@@ -27,6 +27,27 @@ describe('friendlyError', () => {
     );
   });
 
+  it('maps the coding lock, naming the round from the error body', () => {
+    expect(friendlyError(new ApiError(423, 'diagram is locked for coding', {
+      error: 'diagram is locked for coding', roundName: 'Week of Dec 7', diagramId: 2, title: 'Ep 1',
+    }))).toBe('This diagram is locked for coding (Week of Dec 7).');
+  });
+
+  it('maps the coding lock without a round name', () => {
+    expect(friendlyError(new ApiError(400, 'diagram is locked for coding'))).toBe(
+      'This diagram is locked for coding.',
+    );
+  });
+
+  it('maps the review-started and not-a-coder messages', () => {
+    expect(friendlyError(new ApiError(409, 'review has started'))).toBe(
+      'Review has started for this diagram, so codes can no longer change.',
+    );
+    expect(friendlyError(new ApiError(403, 'not a coder in this round'))).toBe(
+      "You aren't a coder for this diagram in this round.",
+    );
+  });
+
   it('maps fetch network failures (TypeError) to a connection hint', () => {
     expect(friendlyError(new TypeError('Failed to fetch'))).toBe(
       "Can't reach the server — check your connection (and the VPN, if you're off campus).",
