@@ -17,6 +17,8 @@ const CONTAINER_TEXT_MAX_WIDTH = 260;
 
 interface ArgumentShapeProps {
   element: ArgumentElement;
+  /** False while the open diagram's layout may not change (default true). */
+  draggable?: boolean;
   isSelected: boolean;
   onSelect: (e: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => void;
   onDoubleClick?: () => void;
@@ -32,6 +34,7 @@ interface ArgumentShapeProps {
 }
 
 export function ArgumentShape({
+  draggable = true,
   element,
   isSelected,
   onSelect,
@@ -128,7 +131,7 @@ export function ArgumentShape({
         ref={shapeRef}
         x={attachedCenter.x - qWidth / 2}
         y={attachedCenter.y - qHeight / 2}
-        draggable
+        draggable={draggable}
         onClick={onSelect}
         onTap={onSelect}
         onDblClick={onDoubleClick}
@@ -188,7 +191,7 @@ export function ArgumentShape({
         ref={shapeRef}
         x={position.x}
         y={position.y}
-        draggable
+        draggable={draggable}
         onClick={onSelect}
         onTap={onSelect}
         onDblClick={onDoubleClick}
@@ -284,7 +287,7 @@ export function ArgumentShape({
         ref={shapeRef}
         x={position.x}
         y={position.y}
-        draggable
+        draggable={draggable}
         onClick={onSelect}
         onTap={onSelect}
         onDblClick={onDoubleClick}
@@ -376,7 +379,7 @@ export function ArgumentShape({
       ref={shapeRef}
       x={position.x}
       y={position.y}
-      draggable
+      draggable={draggable}
       onClick={onSelect}
       onTap={onSelect}
       onDblClick={onDoubleClick}

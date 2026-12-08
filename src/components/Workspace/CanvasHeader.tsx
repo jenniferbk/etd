@@ -18,6 +18,9 @@ import { AccountChip } from './AccountChip';
 import { OfflineBanner } from './OfflineBanner';
 import { PreviewBanner } from './PreviewBanner';
 import { PresenceAvatars } from './PresenceAvatars';
+import { RoundBanner } from '../Rounds/RoundBanner';
+import { useDiagramMode } from '../../store/roundStore';
+import { settleCoding } from '../../rounds/codingSync';
 
 const STATUS_TEXT: Record<LibrarySaveStatus, (group: string) => string> = {
   saved: (g) => `All changes saved to ${g} ✓`,
@@ -45,6 +48,9 @@ export function CanvasHeader() {
   const unread = useCollabStore((s) => s.unread);
   const diagramName = useDiagramStore((s) => s.diagramName);
   const setDiagramName = useDiagramStore((s) => s.setDiagramName);
+  // A coding copy: the banner shows its save state; the title, History and
+  // the master's save status don't apply.
+  const coding = useDiagramMode() === 'coding';
 
   const groupName = groups.find((g) => g.id === cloudGroupId)?.name ?? groups[0]?.name ?? '';
   const backLabel = groupName ? `${groupName} Workspace` : 'Workspace';
@@ -70,6 +76,13 @@ export function CanvasHeader() {
   const [leaveSaving, setLeaveSaving] = useState(false);
 
   const handleBack = () => {
+    if (coding) {
+      // Leaving waits for the coder's pending codes to be sent.
+      void (async () => {
+        if (await settleCoding()) useCloudStore.getState().setView('workspace');
+      })();
+      return;
+    }
     const currentStatus = useCloudStore.getState().status;
     if (currentStatus === 'dirty' || currentStatus === 'offline') {
       setLeaveOpen(true);
@@ -225,7 +238,7 @@ export function CanvasHeader() {
     e.target.value = '';
   };
 
-  const statusText = STATUS_TEXT[status](groupName);
+  const statusText = coding ? '' : STATUS_TEXT[status](groupName);
 
   const secondaryButtonStyle = {
     backgroundColor: theme.button.secondary.bg,
@@ -300,7 +313,7 @@ export function CanvasHeader() {
                 e.currentTarget.blur();
               }
             }}
-            disabled={preview !== null}
+            disabled={preview !== null || coding}
             aria-label="Diagram title"
             placeholder="Untitled diagram"
             className="text-base font-semibold text-center bg-transparent border-none w-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 rounded-sm disabled:opacity-50 disabled:cursor-not-allowed"
@@ -315,6 +328,7 @@ export function CanvasHeader() {
 
         <div className="flex-1 min-w-0 flex items-center justify-end gap-2">
           <PresenceAvatars />
+          {!coding && (
           <button
             onClick={handleToggleHistory}
             disabled={diagramId === null || canvasMode === 'data'}
@@ -331,6 +345,7 @@ export function CanvasHeader() {
           >
             History
           </button>
+          )}
 
           <button
             onClick={() => useCloudStore.getState().setChatOpen(!chatOpen)}
@@ -420,6 +435,7 @@ export function CanvasHeader() {
       </div>
 
       {preview && <PreviewBanner />}
+      <RoundBanner />
       {/* Shown during preview too (final-review Fix 2) — otherwise Restore
           silently no-ops when the save lands 'offline' with no feedback. */}
       {status === 'offline' && <OfflineBanner groupName={groupName} />}

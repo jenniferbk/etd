@@ -9,6 +9,7 @@ import { saveDiagramJson } from '../utils/saveDiagram';
 import { getEditTick } from './dirtyTracking';
 import { captureThumbnail } from '../utils/thumbnail';
 import { getLiveSession } from '../live/liveSession';
+import { flushCoding, isCodingCanvas } from '../rounds/codingSync';
 
 /** The single Save entry point. Signed out it behaves exactly like the old
  *  local save; signed in it targets the team library.
@@ -28,6 +29,13 @@ export async function saveToLibrary(opts: { force?: boolean } = {}): Promise<voi
   const cloud = useCloudStore.getState();
   if (cloud.diagramId === null) {
     cloud.setAddToLibraryOpen(true);
+    return;
+  }
+
+  // Coding mode never writes the master: Save sends the coder's pending
+  // codes to their layer instead.
+  if (isCodingCanvas()) {
+    await flushCoding();
     return;
   }
 

@@ -26,6 +26,11 @@ import { confirmAsync } from './store/confirmStore';
 import { theme } from './utils/theme';
 import { useAuthStore } from './api/authStore';
 import { useCloudStore } from './store/cloudStore';
+import { useDiagramMode, usePermissions } from './store/roundStore';
+import { startCodingSync } from './rounds/codingSync';
+import { ReviewTable } from './components/Rounds/ReviewTable';
+import { ReviewPanel } from './components/Rounds/ReviewPanel';
+import { useReviewLoader, useSelectedReviewMove } from './components/Rounds/useCanvasReview';
 
 // hasWork: true when the canvas currently holds anything worth protecting
 // (used to decide whether restoring a session / finishing sign-in should
@@ -35,9 +40,21 @@ function hasWork(): boolean {
   return d.elements.length > 0 || d.connections.length > 0 || d.transcript !== null || d.notes.length > 0;
 }
 
-/** The open diagram as a grid (canvas header's Data toggle). */
+/** The open diagram as a grid (canvas header's Data toggle); in review mode, the review table. */
 function CanvasDataLayer() {
-  return <DataView source={useStoreDataSource()} />;
+  const mode = useDiagramMode();
+  return mode === 'review' ? <ReviewTable /> : <DiagramDataView coding={mode === 'coding'} />;
+}
+
+/** Below the canvas: in review mode, the review of the selected move; Properties otherwise. */
+function SelectionPanel() {
+  const selected = useSelectedReviewMove();
+  return selected ? <ReviewPanel {...selected} /> : <PropertiesPanel />;
+}
+
+function DiagramDataView({ coding }: { coding: boolean }) {
+  // A coding copy's grid edits only the coder's codes: no Export all / Import.
+  return <DataView source={useStoreDataSource()} permissions={usePermissions()} transfer={!coding} />;
 }
 
 function App() {
@@ -112,6 +129,11 @@ function App() {
   } = useDiagramStore();
 
   const notesPanelOpen = useDiagramStore((s) => s.notesPanelOpen);
+  // A diagram in a coding round: without `content` nothing is added,
+  // removed, duplicated or connected (spec §3.4).
+  const { content: canEditContent } = usePermissions();
+  // A coding copy hides shared notes, so the N shortcut is off there.
+  const coding = useDiagramMode() === 'coding';
 
   const user = useAuthStore((s) => s.user);
   const view = useCloudStore((s) => s.view);
@@ -129,6 +151,10 @@ function App() {
   useDirtyTracking(user !== null && preview === null);
   useLiveSync();
   useCodebookMirror();
+  // Review mode: the canvas's rings, banner and review panel read this review.
+  useReviewLoader();
+  // A coding copy saves the coder's codes to their layer (never the master).
+  useEffect(() => startCodingSync(), []);
 
   // Defensive: preview is normally exited via "Back to current" (clears it
   // itself) since CanvasHeader's ← is disabled while previewing — but if the
@@ -407,7 +433,7 @@ function App() {
       // Duplicate: Cmd/Ctrl+D
       if (isMod && e.key === 'd') {
         e.preventDefault();
-        if (selectedIds.length > 0) {
+        if (selectedIds.length > 0 && canEditContent) {
           duplicateElements(selectedIds);
         }
         return;
@@ -456,18 +482,19 @@ function App() {
       // (browser new window) and Shift/Alt combos pass through untouched.
       if ((e.key === 'n' || e.key === 'N') && !isMod && !e.altKey && !e.shiftKey) {
         e.preventDefault();
+        if (coding) return;
         const d = useDiagramStore.getState();
         d.setNotesPanelOpen(!d.notesPanelOpen);
         return;
       }
 
       // 'C' for connect mode
-      if (e.key === 'c' || e.key === 'C') {
+      if ((e.key === 'c' || e.key === 'C') && canEditContent) {
         toggleConnectMode();
       }
 
       // Delete/Backspace to remove selected elements
-      if (e.key === 'Delete' || e.key === 'Backspace') {
+      if ((e.key === 'Delete' || e.key === 'Backspace') && canEditContent) {
         selectedIds.forEach((id) => {
           // Check if it's a connection or element
           if (connections.some((c) => c.id === id)) {
@@ -522,6 +549,8 @@ function App() {
     view,
     user,
     dataMode,
+    canEditContent,
+    coding,
   ]);
 
   return (
@@ -606,7 +635,8 @@ function App() {
               style={{ pointerEvents: preview ? 'none' : undefined }}
               inert={preview !== null}
             >
-              <div className={fs ? 'hidden' : 'contents'}>
+              {/* No palette while the diagram's content is locked for coding. */}
+              <div className={fs || !canEditContent ? 'hidden' : 'contents'}>
                 <Palette
                   connectMode={connectMode}
                   onToggleConnectMode={toggleConnectMode}
@@ -679,10 +709,11 @@ function App() {
             </div>
           )}
 
-          {/* Properties — hidden in full-screen, and under the Data view so
-              nothing editable sits below the grid. */}
+          {/* Properties (or, in review mode, the selected move's review) —
+              hidden in full-screen, and under the Data view so nothing
+              editable sits below the grid. */}
           <div className={fs || dataMode ? 'hidden' : ''} style={{ pointerEvents: preview ? 'none' : undefined }} inert={preview !== null}>
-            <PropertiesPanel />
+            <SelectionPanel />
           </div>
 
           {/* Settings Modal */}

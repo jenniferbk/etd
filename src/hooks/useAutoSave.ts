@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useDiagramStore } from '../store';
 import { useCloudStore } from '../store/cloudStore';
+import { isCodingCanvas } from '../rounds/codingSync';
 import type { Transcript, StyleConfig, AnalyticNote, EpisodeFields } from '../types';
 
 const AUTO_SAVE_KEY = 'toulmin-diagram-autosave';
@@ -33,6 +34,8 @@ export function useAutoSave() {
       // content, not the live diagram — don't let it clobber the
       // crash-recovery snapshot of what the user was actually editing.
       if (useCloudStore.getState().preview) return;
+      // A coding copy is saved to the coder's layer, never as a local recovery copy.
+      if (isCodingCanvas()) return;
 
       const state = useDiagramStore.getState();
 

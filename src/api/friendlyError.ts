@@ -16,13 +16,32 @@ const MESSAGE_MAP: Record<string, string> = {
     'This diagram was moved to the trash. Restore it from the Trash tab to keep working on it.',
   'only a group admin can permanently delete a diagram':
     'Only a group admin can permanently delete a diagram.',
+  'review has started': 'Review has started for this diagram, so codes can no longer change.',
+  'not a coder in this round': "You aren't a coder for this diagram in this round.",
 };
+
+// Exact message from server/src/rounds/lock.ts; the body names the round.
+const LOCK_ERROR = 'diagram is locked for coding';
+
+/** The server refused a write because the diagram is locked for coding
+ *  (400 on /live/ops, 423 on every other write path). */
+export function isLockError(err: unknown): boolean {
+  return err instanceof ApiError && err.message === LOCK_ERROR;
+}
+
+function lockMessage(body: unknown): string {
+  const roundName = (body as { roundName?: unknown } | undefined)?.roundName;
+  return typeof roundName === 'string' && roundName
+    ? `This diagram is locked for coding (${roundName}).`
+    : 'This diagram is locked for coding.';
+}
 
 export function friendlyError(
   err: unknown,
   fallback = 'Something went wrong — please try again.',
 ): string {
   if (err instanceof ApiError) {
+    if (isLockError(err)) return lockMessage(err.body);
     return MESSAGE_MAP[err.message] ?? err.message;
   }
   if (err instanceof TypeError) {

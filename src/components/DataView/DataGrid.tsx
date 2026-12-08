@@ -9,6 +9,8 @@ import { elementForCell } from '../../data/jump';
 import type { Codebook, DataColumnKey, DataRow, MoveCell, MoveSlot } from '../../data/types';
 import type { ArgumentType } from '../../types/elements';
 import { OpenButton, SelectEditor, TextEditor, type SelectOption } from './cells';
+import type { Permissions } from '../../rounds/modes';
+import { dataCellEditable, STATUS_LOCKED_TITLE } from '../../rounds/gating';
 import { RowMenu } from './RowMenu';
 
 // sample_generator.py GROUPFILL
@@ -252,6 +254,14 @@ function moveSpecs(key: DataColumnKey, row: DataRow, ctx: Ctx): Spec | null {
   return null;
 }
 
+/** A cell whose edits the open diagram's permissions don't allow shows read-only
+ *  (keeping its jump to the diagram); Status says why it is closed. */
+function gate(key: DataColumnKey, spec: Spec, permissions: Permissions | undefined): Spec {
+  if (!permissions || spec.mode === 'readonly' || dataCellEditable(key, permissions)) return spec;
+  const title = key === 'status' ? STATUS_LOCKED_TITLE : spec.title;
+  return { mode: 'readonly', node: spec.node, title, open: spec.open };
+}
+
 function specFor(col: DataColumn, row: DataRow, seq: number, ctx: Ctx): Spec {
   const g = row.group;
   const c = g.component;
@@ -352,6 +362,7 @@ interface RowProps {
   vocab: Vocabulary;
   /** Briefly filled after a jump from the diagram. */
   highlighted: boolean;
+  permissions: Permissions | undefined;
   actions: Omit<Ctx, 'codebook' | 'vocab' | 'pendingType'> & {
     startEdit: (key: string, col: DataColumnKey) => void;
     /** Closes the editor; `refocus` returns keyboard focus to the cell. */
@@ -384,7 +395,7 @@ function rowAt(offsets: number[], y: number): number {
   return Math.max(0, lo);
 }
 
-const GridRow = memo(function GridRow({ row, seq, editingCol, pendingType, codebook, vocab, highlighted, actions }: RowProps) {
+const GridRow = memo(function GridRow({ row, seq, editingCol, pendingType, codebook, vocab, highlighted, permissions, actions }: RowProps) {
   const ctx: Ctx = { ...actions, codebook, vocab, pendingType };
   const key = rowKey(row);
   const continuation = !row.firstOfGroup;
@@ -393,7 +404,7 @@ const GridRow = memo(function GridRow({ row, seq, editingCol, pendingType, codeb
   return (
     <tr data-key={key}>
       {VISIBLE.map((col) => {
-        const spec = specFor(col, row, seq, ctx);
+        const spec = gate(col.key, specFor(col, row, seq, ctx), permissions);
         const stop = (refocus: boolean) => actions.stopEdit(key, col.key, refocus);
         const gray = continuation && col.repeats;
         const sticky = STICKY_KEYS.includes(col.key);
@@ -485,9 +496,11 @@ export interface DataGridProps {
   speaker: (diagramKey: string, elementId: string) => string;
   /** Scroll this row into view and highlight it briefly; a new nonce repeats the jump. */
   focusRow?: { index: number; nonce: number };
+  /** The open diagram's edit permissions; absent = everything allowed (the library Data view). */
+  permissions?: Permissions;
 }
 
-export function DataGrid({ rows, seqs, codebook, onEdit, onOpen, speaker, focusRow }: DataGridProps) {
+export function DataGrid({ rows, seqs, codebook, onEdit, onOpen, speaker, focusRow, permissions }: DataGridProps) {
   const [widths, setWidths] = useState<Record<string, number>>(loadWidths);
   // The open editor is tracked by row identity, never by index, so rows
   // shifting under it (live edits, reload, filters) can't retarget it.
@@ -683,6 +696,7 @@ export function DataGrid({ rows, seqs, codebook, onEdit, onOpen, speaker, focusR
       codebook={codebook}
       vocab={vocab}
       highlighted={flashKey !== null && flashKey === rowKey(rows[i])}
+      permissions={permissions}
       actions={actions}
     />
   );

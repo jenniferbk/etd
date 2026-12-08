@@ -32,10 +32,12 @@ interface ContextMenuProps {
   elementId: string;
   elementType: 'argument' | 'support' | 'teacherSupport' | 'infoBox' | 'connection';
   onClose: () => void;
-  onDuplicate: () => void;
-  onDelete: () => void;
-  onBringToFront: () => void;
-  onSendToBack: () => void;
+  /** Content and layout actions are absent when the open diagram's
+   *  permissions don't allow them (a diagram locked for coding). */
+  onDuplicate?: () => void;
+  onDelete?: () => void;
+  onBringToFront?: () => void;
+  onSendToBack?: () => void;
   onChangeContributor?: (contributor: ContributorType) => void;
   onChangeSupportContributor?: (contributor: SupportContributor) => void;
   onConvertToArgument?: (argumentType: ArgumentType) => void;
@@ -178,7 +180,7 @@ export function ContextMenu({
       )}
 
       {/* Duplicate */}
-      {elementType !== 'connection' && (
+      {elementType !== 'connection' && onDuplicate && (
         <button
           onClick={() => {
             onDuplicate();
@@ -246,23 +248,27 @@ export function ContextMenu({
       )}
 
       {/* Delete */}
-      <button
-        onClick={() => {
-          onDelete();
-          onClose();
-        }}
-        className={`${menuItemClass} text-red-400 hover:bg-red-500/20`}
-      >
-        <Trash2 size={16} />
-        Delete
-      </button>
+      {onDelete && (
+        <button
+          onClick={() => {
+            onDelete();
+            onClose();
+          }}
+          className={`${menuItemClass} text-red-400 hover:bg-red-500/20`}
+        >
+          <Trash2 size={16} />
+          Delete
+        </button>
+      )}
 
-      {elementType !== 'connection' && (
+      {elementType !== 'connection' && onBringToFront && onSendToBack && (
         <>
-          <div
-            className="my-1 border-t"
-            style={{ borderColor: theme.sidebar.border }}
-          />
+          {onDelete && (
+            <div
+              className="my-1 border-t"
+              style={{ borderColor: theme.sidebar.border }}
+            />
+          )}
 
           {/* Layer ordering */}
           <button
@@ -438,10 +444,12 @@ export function ContextMenu({
                   Code move…
                 </button>
               )}
-              <div
-                className="mx-3 my-0.5 border-t opacity-50"
-                style={{ borderColor: theme.sidebar.border }}
-              />
+              {onCodeMove && onConvertToArgument && (
+                <div
+                  className="mx-3 my-0.5 border-t opacity-50"
+                  style={{ borderColor: theme.sidebar.border }}
+                />
+              )}
               {/* Cross-group: argument types */}
               {onConvertToArgument && ARGUMENT_TYPES_FOR_CONVERT.map(({ type, label }) => (
                 <button

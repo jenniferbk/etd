@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from './client';
-import { friendlyError } from './friendlyError';
+import { friendlyError, isLockError } from './friendlyError';
 
 describe('friendlyError', () => {
   it('maps the used/expired invite message', () => {
@@ -24,6 +24,34 @@ describe('friendlyError', () => {
   it('maps the delete-permission message', () => {
     expect(friendlyError(new ApiError(403, 'only the creator or a group admin can delete a diagram'))).toBe(
       'Only the person who created this diagram or a group admin can delete it.',
+    );
+  });
+
+  it('maps the coding lock, naming the round from the error body', () => {
+    expect(friendlyError(new ApiError(423, 'diagram is locked for coding', {
+      error: 'diagram is locked for coding', roundName: 'Week of Dec 7', diagramId: 2, title: 'Ep 1',
+    }))).toBe('This diagram is locked for coding (Week of Dec 7).');
+  });
+
+  it('maps the coding lock without a round name', () => {
+    expect(friendlyError(new ApiError(400, 'diagram is locked for coding'))).toBe(
+      'This diagram is locked for coding.',
+    );
+  });
+
+  it('recognizes a lock refusal by its message, whatever the status', () => {
+    expect(isLockError(new ApiError(400, 'diagram is locked for coding'))).toBe(true);
+    expect(isLockError(new ApiError(423, 'diagram is locked for coding'))).toBe(true);
+    expect(isLockError(new ApiError(400, 'invalid ops'))).toBe(false);
+    expect(isLockError(new TypeError('Failed to fetch'))).toBe(false);
+  });
+
+  it('maps the review-started and not-a-coder messages', () => {
+    expect(friendlyError(new ApiError(409, 'review has started'))).toBe(
+      'Review has started for this diagram, so codes can no longer change.',
+    );
+    expect(friendlyError(new ApiError(403, 'not a coder in this round'))).toBe(
+      "You aren't a coder for this diagram in this round.",
     );
   });
 

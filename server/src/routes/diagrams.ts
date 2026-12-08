@@ -6,6 +6,8 @@ import { packSnapshot, unpackSnapshot } from '../snapshots.js';
 import type { Db } from '../db.js';
 import type { LiveRooms } from '../live.js';
 import { opSchema } from '../liveOps.js';
+import { openRoundFor } from '../rounds/db.js';
+import { docRefusedBy, lockBody, opsRefusedBy } from '../rounds/lock.js';
 
 const snapshotSchema = z.record(z.string(), z.unknown());
 
@@ -216,15 +218,20 @@ export function diagramRoutes(db: Db, live: LiveRooms): Router {
     // One batch (and so one labeled version) per diagram, ops in request order.
     const merged = new Map<number, typeof parsed.data.edits[number]['ops']>();
     for (const e of parsed.data.edits) merged.set(e.diagramId, [...(merged.get(e.diagramId) ?? []), ...e.ops]);
-    for (const diagramId of merged.keys()) {
-      const d = db.prepare('SELECT group_id, deleted_at FROM diagrams WHERE id = ?').get(diagramId) as
-        { group_id: number; deleted_at: string | null } | undefined;
+    for (const [diagramId, ops] of merged) {
+      const d = db.prepare('SELECT group_id, title, deleted_at FROM diagrams WHERE id = ?').get(diagramId) as
+        { group_id: number; title: string; deleted_at: string | null } | undefined;
       if (!d || d.group_id !== groupId) {
         res.status(400).json({ error: `diagram ${diagramId} is not in this group`, diagramId });
         return;
       }
       if (d.deleted_at !== null) {
         res.status(410).json({ error: `diagram ${diagramId} is in the trash`, diagramId });
+        return;
+      }
+      const lockedBy = opsRefusedBy(db, diagramId, ops);
+      if (lockedBy !== null) {
+        res.status(423).json(lockBody(lockedBy, diagramId, d.title));
         return;
       }
     }
@@ -330,6 +337,11 @@ export function diagramRoutes(db: Db, live: LiveRooms): Router {
       res.status(400).json({ error: 'invalid request' });
       return;
     }
+    const lockedBy = docRefusedBy(db, live, row.id, parsed.data.snapshot);
+    if (lockedBy !== null) {
+      res.status(423).json(lockBody(lockedBy, row.id, row.title));
+      return;
+    }
     // While the diagram is open for live editing, its in-memory document can
     // be ahead of the database, so a version check against the database is
     // not enough. A non-forced full save is a conflict; a forced one replaces
@@ -365,7 +377,8 @@ export function diagramRoutes(db: Db, live: LiveRooms): Router {
   const clientIdSchema = z.string().min(8).max(100);
 
   // Server-Sent Events stream: 'hello' (the document), then 'ops', 'presence',
-  // 'persisted', 'reset', 'gone', 'cursor', 'summon', and 'chat' events.
+  // 'persisted', 'reset', 'gone', 'cursor', 'summon', 'chat', and the coding
+  // round's 'round' and 'review' events.
   router.get('/diagrams/:id/live', (req, res) => {
     const row = getDiagramForMember(req, res);
     if (!row) return;
@@ -393,6 +406,13 @@ export function diagramRoutes(db: Db, live: LiveRooms): Router {
       return;
     }
     const { clientId, batchId, batchNo, ops } = parsed.data;
+    // 400, not 423: old tabs drop a batch only on 400 (any other error makes
+    // them resend it forever).
+    const lockedBy = opsRefusedBy(db, row.id, ops);
+    if (lockedBy !== null) {
+      res.status(400).json(lockBody(lockedBy, row.id, row.title));
+      return;
+    }
     const seq = live.apply(row.id, clientId, batchId, ops, req.user!, batchNo);
     res.json(seq === null ? { duplicate: true } : { seq });
   });
@@ -554,6 +574,15 @@ export function diagramRoutes(db: Db, live: LiveRooms): Router {
     return groupId;
   }
 
+  /** A diagram in an open round can't be trashed or erased, even while
+   *  unlocked to fix. Sends 423 and returns true when refused. */
+  function refuseIfInOpenRound(row: DiagramRow, res: import('express').Response): boolean {
+    const open = openRoundFor(db, row.id);
+    if (!open) return false;
+    res.status(423).json(lockBody(open.roundName, row.id, row.title));
+    return true;
+  }
+
   // Delete = move to the group's trash. Versions and comments are kept so
   // the diagram can be restored intact.
   router.delete('/diagrams/:id', (req, res) => {
@@ -565,6 +594,7 @@ export function diagramRoutes(db: Db, live: LiveRooms): Router {
       res.status(403).json({ error: 'only the creator or a group admin can delete a diagram' });
       return;
     }
+    if (refuseIfInOpenRound(row, res)) return;
     live.close(row.id, 'trashed');
     db.prepare(`UPDATE diagrams SET deleted_at = datetime('now'), deleted_by = ? WHERE id = ?`).run(
       req.user!.id, row.id,
@@ -610,6 +640,7 @@ export function diagramRoutes(db: Db, live: LiveRooms): Router {
       res.status(403).json({ error: 'only a group admin can permanently delete a diagram' });
       return;
     }
+    if (refuseIfInOpenRound(row, res)) return;
     if (row.deleted_at === null) {
       res.status(409).json({ error: 'move this diagram to the trash first' });
       return;

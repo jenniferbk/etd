@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { PanelRightClose, StickyNote } from 'lucide-react';
 import { useDiagramStore } from '../../store';
 import { useAuthStore } from '../../api/authStore';
+import { useDiagramMode } from '../../store/roundStore';
 import { confirmAsync } from '../../store/confirmStore';
 import { theme } from '../../utils/theme';
 import { describeAnchor, resolveAnchor, selectionAnchor } from '../../utils/noteAnchors';
@@ -24,6 +25,8 @@ export function NotesPanel() {
   const setSelectedIds = useDiagramStore((s) => s.setSelectedIds);
   const setNotesPanelOpen = useDiagramStore((s) => s.setNotesPanelOpen);
   const displayName = useAuthStore((s) => s.user?.displayName);
+  // Shared analytic notes are hidden in a coding copy (spec §3.5).
+  const coding = useDiagramMode() === 'coding';
 
   const selection = useMemo(
     () => selectionAnchor(selectedIds, elements, connections),
@@ -80,6 +83,8 @@ export function NotesPanel() {
       {label}
     </div>
   );
+
+  if (coding) return null;
 
   return (
     <div

@@ -49,11 +49,13 @@ export interface DataToolbarProps {
   exporting: boolean;
   /** Why Export all / Import can't be used here; null when they can. */
   transferDisabled: string | null;
+  /** False hides Export all and Import (a coding copy). */
+  showTransfer?: boolean;
 }
 
 export function DataToolbar({
   scopeLabel, filter, onFilter, sort, onSort, codebook, rowCount, groupCount, refreshing, onRefresh, onOpenCodebook,
-  onExport, onImport, exporting, transferDisabled,
+  onExport, onImport, exporting, transferDisabled, showTransfer = true,
 }: DataToolbarProps) {
   const set = <K extends keyof GroupFilter>(k: K, v: GroupFilter[K] | undefined) => {
     const next = { ...filter };
@@ -80,6 +82,7 @@ export function DataToolbar({
             <RefreshCw size={14} className={refreshing ? 'animate-spin' : undefined} />
             Refresh
           </button>
+          {showTransfer && (<>
           <button
             type="button"
             className={buttonClass}
@@ -100,6 +103,7 @@ export function DataToolbar({
             <Upload size={14} />
             Import
           </button>
+          </>)}
           {onOpenCodebook && (
             <button type="button" className={buttonClass} onClick={onOpenCodebook}>
               <BookOpen size={14} />

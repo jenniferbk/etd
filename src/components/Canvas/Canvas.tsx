@@ -6,6 +6,7 @@ import { useDiagramStore } from '../../store';
 import { theme } from '../../utils/theme';
 import { ArgumentShape } from './shapes/ArgumentShape';
 import { PresenceOutlines } from './shapes/PresenceOutlines';
+import { ReviewRings } from './shapes/ReviewRings';
 import { LiveCursors } from './shapes/LiveCursors';
 import { getLiveSession } from '../../live/liveSession';
 import { TeacherSupportShape } from './shapes/TeacherSupportShape';
@@ -22,6 +23,8 @@ import {
 } from '../../utils/orthogonalRouting';
 import { useToastStore } from '../../store/toastStore';
 import { useCloudStore } from '../../store/cloudStore';
+import { useDiagramMode, usePermissions } from '../../store/roundStore';
+import { contextMenuItemsFor } from '../../rounds/gating';
 import { isArgumentElement, isSupportElement, isTeacherSupportElement, isInfoBoxElement, type ContributorType, type DiagramElement } from '../../types';
 import type {
   ArgumentType, SupportType, SupportSubtype, SupportContributor,
@@ -56,7 +59,16 @@ interface CanvasProps {
   connectingFrom: string | null;
 }
 
-export function Canvas({ connectMode, onConnectionStart, connectingFrom }: CanvasProps) {
+export function Canvas({ connectMode: connectModeProp, onConnectionStart, connectingFrom }: CanvasProps) {
+  // The open diagram's edit permissions (a diagram in a coding round):
+  // without `content` nothing can be added, removed, connected or retyped;
+  // without `layout` nothing moves; with layout only, a move is a plain
+  // position change, never a re-link or container change, so the server
+  // accepts it.
+  const perms = usePermissions();
+  const layoutOnly = perms.layout && !perms.content;
+  const menuItems = contextMenuItemsFor(perms);
+  const connectMode = connectModeProp && perms.content;
   const stageRef = useRef<Konva.Stage>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const transformerRef = useRef<Konva.Transformer>(null);
@@ -161,7 +173,9 @@ export function Canvas({ connectMode, onConnectionStart, connectingFrom }: Canva
 
   const notes = useDiagramStore((s) => s.notes);
   const setNotesPanelOpen = useDiagramStore((s) => s.setNotesPanelOpen);
-  const noteCounts = useMemo(() => countNotesByAnchor(notes), [notes]);
+  // No note badges in a coding copy: shared notes are hidden there (spec §3.5).
+  const coding = useDiagramMode() === 'coding';
+  const noteCounts = useMemo(() => (coding ? new Map<string, number>() : countNotesByAnchor(notes)), [coding, notes]);
   const handleNoteBadgeClick = useCallback(
     (id: string) => {
       setSelectedIds([id]);
@@ -233,9 +247,9 @@ export function Canvas({ connectMode, onConnectionStart, connectingFrom }: Canva
       // never carries container members along.
       node.scaleX(1);
       node.scaleY(1);
-      resizeElement(id, { width: newWidth, height: newHeight }, { x: node.x(), y: node.y() });
+      resizeElement(id, { width: newWidth, height: newHeight }, { x: node.x(), y: node.y() }, { layoutOnly });
     },
-    [elements, resizeElement]
+    [elements, resizeElement, layoutOnly]
   );
 
   // Handle wheel: two-finger swipe (ctrlKey false) pans, pinch/Ctrl+scroll zooms.
@@ -409,9 +423,9 @@ export function Canvas({ connectMode, onConnectionStart, connectingFrom }: Canva
     (id: string, e: Konva.KonvaEventObject<DragEvent>) => {
       const x = e.target.x();
       const y = e.target.y();
-      moveElement(id, { x, y }, { excludeMemberIds: selectedIds });
+      moveElement(id, { x, y }, { excludeMemberIds: selectedIds, layoutOnly });
     },
-    [moveElement, selectedIds]
+    [moveElement, selectedIds, layoutOnly]
   );
 
   const handleArgumentDragStart = useCallback(
@@ -501,7 +515,9 @@ export function Canvas({ connectMode, onConnectionStart, connectingFrom }: Canva
       const finalArg = { x: e.target.x(), y: e.target.y() };
 
       // Attached qualifier: commit new attachedTo.position based on final cursor.
+      // (Not draggable while layout-only: its place on the line is content.)
       if (
+        !layoutOnly &&
         el && isArgumentElement(el) &&
         el.argumentType === 'qualifier' &&
         el.attachedTo
@@ -527,6 +543,7 @@ export function Canvas({ connectMode, onConnectionStart, connectingFrom }: Canva
 
       // Orphan qualifier: try to attach by hit-testing against all connections.
       if (
+        !layoutOnly &&
         el && isArgumentElement(el) &&
         el.argumentType === 'qualifier' &&
         !el.attachedTo
@@ -557,15 +574,15 @@ export function Canvas({ connectMode, onConnectionStart, connectingFrom }: Canva
         // Fallback to single-element move (multi-select case or no cluster).
         // Konva already moved the other selected nodes; a container must not
         // shift those members again.
-        moveElement(id, finalArg, { excludeMemberIds: selectedIds });
+        moveElement(id, finalArg, { excludeMemberIds: selectedIds, layoutOnly });
         return;
       }
       const argStart = cache.startPositions.get(id)!;
       const delta = { x: finalArg.x - argStart.x, y: finalArg.y - argStart.y };
-      moveCluster(cache.startPositions, delta);
+      moveCluster(cache.startPositions, delta, { layoutOnly });
       stickyDragRef.current = null;
     },
-    [elements, connections, selectedIds, moveElement, moveCluster, updateElement]
+    [elements, connections, selectedIds, moveElement, moveCluster, updateElement, layoutOnly]
   );
 
   const handleSupportDragStart = useCallback((id: string) => {
@@ -585,8 +602,9 @@ export function Canvas({ connectMode, onConnectionStart, connectingFrom }: Canva
     setDraggingSupportPos(null);
 
     const support = elements.find((el) => el.id === id);
-    if (!support || support.type !== 'support') {
-      moveElement(id, finalPos);
+    // Layout only: a plain move; linking to an argument is a content change.
+    if (!support || support.type !== 'support' || layoutOnly) {
+      moveElement(id, finalPos, { layoutOnly });
       return;
     }
 
@@ -606,7 +624,7 @@ export function Canvas({ connectMode, onConnectionStart, connectingFrom }: Canva
     } else {
       moveElement(id, finalPos);
     }
-  }, [elements, moveElement, moveAndLink]);
+  }, [elements, moveElement, moveAndLink, layoutOnly]);
 
   // Handle context menu (right-click)
   const handleContextMenu = useCallback(
@@ -617,6 +635,12 @@ export function Canvas({ connectMode, onConnectionStart, connectingFrom }: Canva
       // Get position relative to the container
       const containerRect = containerRef.current?.getBoundingClientRect();
       if (!containerRect) return;
+
+      // Nothing to offer (e.g. a connection while coding): no empty menu.
+      if (!menuItems.edit && !menuItems.layout && (elementType === 'connection' || elementType === 'infoBox')) {
+        if (!selectedIds.includes(id)) setSelectedIds([id]);
+        return;
+      }
 
       setContextMenu({
         visible: true,
@@ -631,7 +655,7 @@ export function Canvas({ connectMode, onConnectionStart, connectingFrom }: Canva
         setSelectedIds([id]);
       }
     },
-    [selectedIds, setSelectedIds]
+    [selectedIds, setSelectedIds, menuItems.edit, menuItems.layout]
   );
 
   // Close context menu
@@ -769,9 +793,9 @@ export function Canvas({ connectMode, onConnectionStart, connectingFrom }: Canva
   // Handle double-click for inline editing
   const handleElementDoubleClick = useCallback(
     (element: DiagramElement) => {
-      setEditingElement(element);
+      if (perms.content) setEditingElement(element);
     },
-    []
+    [perms.content]
   );
 
   // Handle inline edit save
@@ -807,6 +831,8 @@ export function Canvas({ connectMode, onConnectionStart, connectingFrom }: Canva
     `elem-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
 
   const handleDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    // Without content permission nothing can be added, so nothing may drop.
+    if (!perms.content) return;
     if (
       e.dataTransfer.types.includes('application/x-etd-transcript-line') ||
       e.dataTransfer.types.includes('application/x-etd-qualifier')
@@ -814,12 +840,13 @@ export function Canvas({ connectMode, onConnectionStart, connectingFrom }: Canva
       e.preventDefault();
       e.dataTransfer.dropEffect = 'copy';
     }
-  }, []);
+  }, [perms.content]);
 
   const addToast = useToastStore((s) => s.addToast);
 
   const handleDrop = useCallback(
     (e: React.DragEvent<HTMLDivElement>) => {
+      if (!perms.content) return;
       // Qualifier-on-connection drop. Must land on a connection line; off-line
       // drops are rejected with a toast (no orphan creation via this path).
       const qualifierFlag = e.dataTransfer.getData('application/x-etd-qualifier');
@@ -951,7 +978,7 @@ export function Canvas({ connectMode, onConnectionStart, connectingFrom }: Canva
       };
       addElement(newElement);
     },
-    [clientPointToCanvas, addElement, elements, connections, addToast],
+    [clientPointToCanvas, addElement, elements, connections, addToast, perms.content],
   );
 
   // Cluster halos. Map keyed by argument id so each argument's halo renders at
@@ -998,7 +1025,7 @@ export function Canvas({ connectMode, onConnectionStart, connectingFrom }: Canva
 
     // 3. Drag halos: unlinked support being dragged → preview every argument
     //    whose cluster the support's current position would join (single BFS).
-    if (draggingSupportId && draggingSupportPos) {
+    if (draggingSupportId && draggingSupportPos && !layoutOnly) {
       const dragSup = elements.find((e) => e.id === draggingSupportId);
       if (dragSup && isSupportElement(dragSup) && !dragSup.associatedWith) {
         // Same candidates as handleSupportDragEnd, so the preview never
@@ -1030,6 +1057,8 @@ export function Canvas({ connectMode, onConnectionStart, connectingFrom }: Canva
         <ArgumentShape
           key={element.id}
           element={element}
+          // An attached qualifier's place on its line (attachedTo) is content.
+          draggable={perms.layout && !(layoutOnly && element.argumentType === 'qualifier' && element.attachedTo)}
           isSelected={selectedIds.includes(element.id) || connectingFrom === element.id}
           onSelect={(e) => handleElementSelect(element.id, e)}
           onDoubleClick={() => handleElementDoubleClick(element)}
@@ -1049,6 +1078,7 @@ export function Canvas({ connectMode, onConnectionStart, connectingFrom }: Canva
         <SupportShape
           key={element.id}
           element={element}
+          draggable={perms.layout}
           isSelected={selectedIds.includes(element.id) || connectingFrom === element.id}
           onSelect={(e) => handleElementSelect(element.id, e)}
           onDoubleClick={() => handleElementDoubleClick(element)}
@@ -1069,6 +1099,7 @@ export function Canvas({ connectMode, onConnectionStart, connectingFrom }: Canva
         <TeacherSupportShape
           key={element.id}
           element={element}
+          draggable={perms.layout}
           isSelected={selectedIds.includes(element.id) || connectingFrom === element.id}
           onSelect={(e) => handleElementSelect(element.id, e)}
           onDoubleClick={() => handleElementDoubleClick(element)}
@@ -1086,6 +1117,7 @@ export function Canvas({ connectMode, onConnectionStart, connectingFrom }: Canva
         <InfoBoxShape
           key={element.id}
           element={element}
+          draggable={perms.layout}
           isSelected={selectedIds.includes(element.id)}
           onSelect={(e) => handleElementSelect(element.id, e)}
           onDoubleClick={() => handleElementDoubleClick(element)}
@@ -1211,6 +1243,9 @@ export function Canvas({ connectMode, onConnectionStart, connectingFrom }: Canva
           {/* Elements other than containers draw above connections */}
           {others.map(renderElement)}
 
+          {/* Agreement rings around each move (review mode only) */}
+          <ReviewRings elements={elements} />
+
           {/* Teammates' selections (live collaboration) */}
           <PresenceOutlines elements={elements} />
           <LiveCursors zoom={zoom} />
@@ -1226,6 +1261,7 @@ export function Canvas({ connectMode, onConnectionStart, connectingFrom }: Canva
               return newBox;
             }}
             rotateEnabled={false}
+            resizeEnabled={perms.layout}
             keepRatio={false}
             borderStroke="#4A90D9"
             borderStrokeWidth={2}
@@ -1264,30 +1300,32 @@ export function Canvas({ connectMode, onConnectionStart, connectingFrom }: Canva
           elementId={contextMenu.elementId}
           elementType={contextMenu.elementType}
           onClose={closeContextMenu}
-          onDuplicate={handleContextMenuDuplicate}
-          onDelete={handleContextMenuDelete}
-          onBringToFront={handleContextMenuBringToFront}
-          onSendToBack={handleContextMenuSendToBack}
+          onDuplicate={menuItems.edit ? handleContextMenuDuplicate : undefined}
+          onDelete={menuItems.edit ? handleContextMenuDelete : undefined}
+          onBringToFront={menuItems.layout ? handleContextMenuBringToFront : undefined}
+          onSendToBack={menuItems.layout ? handleContextMenuSendToBack : undefined}
           connectionType={contextConnection?.type}
-          onToggleCounterclaim={contextConnection ? handleContextMenuToggleCounterclaim : undefined}
+          onToggleCounterclaim={contextConnection && menuItems.edit ? handleContextMenuToggleCounterclaim : undefined}
           arrowheadVisible={contextArrowheadVisible}
           hasArrowheadOverride={contextConnection?.arrowhead !== undefined}
-          onToggleArrowhead={contextConnection ? handleContextMenuToggleArrowhead : undefined}
-          onResetArrowhead={contextConnection ? handleContextMenuResetArrowhead : undefined}
+          onToggleArrowhead={contextConnection && menuItems.edit ? handleContextMenuToggleArrowhead : undefined}
+          onResetArrowhead={contextConnection && menuItems.edit ? handleContextMenuResetArrowhead : undefined}
           isContainer={contextContainerTarget?.isContainer === true}
-          onToggleContainer={contextContainerTarget ? handleContextMenuToggleContainer : undefined}
-          onStraighten={contextConnection && typeof contextConnection.to === 'string' ? handleContextMenuStraighten : undefined}
-          onChangeContributor={contextMenu.elementType === 'argument' ? handleContextMenuChangeContributor : undefined}
-          onChangeSupportContributor={contextMenu.elementType === 'support' ? handleContextMenuChangeSupportContributor : undefined}
+          onToggleContainer={contextContainerTarget && menuItems.edit ? handleContextMenuToggleContainer : undefined}
+          onStraighten={contextConnection && typeof contextConnection.to === 'string' && menuItems.layout ? handleContextMenuStraighten : undefined}
+          onChangeContributor={contextMenu.elementType === 'argument' && menuItems.edit ? handleContextMenuChangeContributor : undefined}
+          onChangeSupportContributor={contextMenu.elementType === 'support' && menuItems.edit ? handleContextMenuChangeSupportContributor : undefined}
           onConvertToArgument={
+            menuItems.edit &&
             (contextMenu.elementType === 'argument' ||
              contextMenu.elementType === 'support' ||
              contextMenu.elementType === 'teacherSupport')
               ? handleContextMenuConvertToArgument
               : undefined
           }
-          onConvertToSupport={contextMenu.elementType === 'argument' ? handleContextMenuConvertToSupport : undefined}
+          onConvertToSupport={contextMenu.elementType === 'argument' && menuItems.edit ? handleContextMenuConvertToSupport : undefined}
           onCodeMove={
+            menuItems.codeMove &&
             (contextMenu.elementType === 'support' || contextMenu.elementType === 'teacherSupport')
               ? handleContextMenuCodeMove
               : undefined

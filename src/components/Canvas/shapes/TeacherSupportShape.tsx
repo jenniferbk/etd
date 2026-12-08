@@ -7,6 +7,8 @@ import { NoteBadge } from './NoteBadge';
 
 interface TeacherSupportShapeProps {
   element: TeacherSupportElement;
+  /** False while the open diagram's layout may not change (default true). */
+  draggable?: boolean;
   isSelected: boolean;
   onSelect: (e: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => void;
   onDoubleClick?: () => void;
@@ -21,6 +23,7 @@ interface TeacherSupportShapeProps {
 }
 
 export function TeacherSupportShape({
+  draggable = true,
   element,
   isSelected,
   onSelect,
@@ -130,7 +133,7 @@ export function TeacherSupportShape({
       ref={shapeRef}
       x={position.x}
       y={position.y}
-      draggable
+      draggable={draggable}
       onClick={onSelect}
       onTap={onSelect}
       onDblClick={onDoubleClick}

@@ -21,4 +21,6 @@ export interface AnalyticNote {
   updatedAt?: string;
   /** Absent → general note about the whole diagram. */
   anchor?: NoteAnchor;
+  /** 'consensus': a coding round's discussion note on a move (written from the review). */
+  tag?: 'consensus';
 }

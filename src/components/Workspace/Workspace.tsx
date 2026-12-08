@@ -18,6 +18,9 @@ import { TrashPage } from './TrashPage';
 import { LibraryDataPage } from './LibraryDataPage';
 import { openLibraryDiagram } from './openLibraryDiagram';
 import { CodebookPage } from '../Codebook';
+import { MyCodingPage } from '../Rounds/MyCodingPage';
+import { RoundsPage } from '../Rounds/RoundsPage';
+import { useRoundStore } from '../../store/roundStore';
 import { DiagramListView } from './DiagramListView';
 import { FolderTile } from './FolderTile';
 import { NameModal } from './NameModal';
@@ -93,6 +96,23 @@ export function Workspace() {
     if (workspaceTab !== 'diagrams') return;
     void (async () => { await refresh(); })();
   }, [refresh, workspaceTab]);
+
+  // The My coding badge: refresh it now, every minute, and whenever the tab
+  // becomes visible again. Workspace is mounted only while it is shown.
+  useEffect(() => {
+    if (effectiveGroupId === null) return;
+    const gid = effectiveGroupId;
+    // An older server without rounds answers 404; the badge just stays empty.
+    const poll = () => { useRoundStore.getState().refreshMyCoding(gid).catch(() => {}); };
+    poll();
+    const timer = window.setInterval(poll, 60_000);
+    const onVisibility = () => { if (document.visibilityState === 'visible') poll(); };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [effectiveGroupId]);
 
   // Switching groups starts at the top level of the new group.
   const selectGroup = (id: number) => {
@@ -240,6 +260,11 @@ export function Workspace() {
         effectiveGroupId !== null && <LibraryDataPage groupId={effectiveGroupId} />
       ) : workspaceTab === 'codebook' ? (
         effectiveGroupId !== null && <CodebookPage groupId={effectiveGroupId} />
+      ) : workspaceTab === 'rounds' ? (
+        // Keyed so switching groups leaves any open round's progress page.
+        effectiveGroupId !== null && <RoundsPage key={effectiveGroupId} groupId={effectiveGroupId} />
+      ) : workspaceTab === 'mycoding' ? (
+        effectiveGroupId !== null && <MyCodingPage groupId={effectiveGroupId} />
       ) : (
         <div className="max-w-5xl w-full mx-auto px-6 py-8 flex-1">
           <div className="flex flex-wrap items-center gap-3 mb-6">

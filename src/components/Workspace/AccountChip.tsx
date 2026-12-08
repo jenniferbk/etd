@@ -9,6 +9,7 @@ import { useToastStore } from '../../store/toastStore';
 import { fetchDatabaseBackup } from '../../api/admin';
 import { friendlyError } from '../../api/friendlyError';
 import { saveFile } from '../../utils/saveFile';
+import { settleCoding } from '../../rounds/codingSync';
 
 // First letters of up to the first two "words" in the display name — matches
 // initials-avatar conventions elsewhere (e.g. Slack, Google) closely enough
@@ -42,6 +43,9 @@ export function AccountChip() {
 
   const handleSignOut = async () => {
     close();
+    // Codes in a coding copy go out first while the session still holds; if
+    // some can't, ask before signing out.
+    if (!(await settleCoding())) return;
     await useAuthStore.getState().signOut();
     useCloudStore.getState().clearCloudTarget();
     useCloudStore.getState().setView('canvas');

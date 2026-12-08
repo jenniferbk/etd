@@ -1,0 +1,128 @@
+import { api } from './client';
+import type { LiveDoc } from '../live/ops';
+
+// Client mirror of the coding-rounds API (server/src/routes/rounds.ts).
+
+export type SupportType = 'action' | 'question' | 'other';
+export type DiagramRoundState = 'coding' | 'review' | 'finalized' | 'removed';
+export interface RoundCoder { userId: number; displayName: string; removed: boolean }
+export interface RoundDiagramCoder { userId: number; coded: number; submitted: boolean }
+export interface RoundDiagram {
+  diagramId: number; title: string; state: DiagramRoundState; unlockedBy: string | null;
+  totalMoves: number; coders: RoundDiagramCoder[];
+}
+export interface RoundSummary {
+  id: number; name: string; createdAt: string; createdBy: string; coders: RoundCoder[]; diagrams: RoundDiagram[];
+}
+export interface RoundContext {
+  /** The diagram's open round. */
+  current: {
+    roundId: number; roundName: string; state: 'coding' | 'review'; locked: boolean; unlockedBy: string | null;
+    isCoder: boolean; submitted: boolean;
+  } | null;
+  lastFinalized: { roundId: number; roundName: string; finalizedAt: string } | null;
+  /** The diagram's current version, so one light poll detects unlock-to-fix edits. */
+  currentVersionId: number;
+}
+export interface LayerCode {
+  moveId: string; supportType: SupportType; category: string | null; subtype: string | null; note: string; flagged: boolean;
+}
+export interface MyCodingItem {
+  roundId: number; roundName: string; diagramId: number; title: string; state: 'coding' | 'review';
+  coded: number; total: number; submitted: boolean;
+}
+export interface ConsensusRow {
+  moveId: string; supportType: SupportType | null; category: string | null; subtype: string | null;
+  updatedBy: string; updatedAt: string;
+}
+export interface ReviewState {
+  roundId: number; roundName: string; diagramId: number; state: 'review' | 'finalized';
+  coders: { userId: number; displayName: string; removed: boolean; submitted: boolean }[];
+  codes: (LayerCode & { userId: number })[];
+  consensus: ConsensusRow[];
+}
+export interface RoundExport {
+  round: { id: number; name: string };
+  diagrams: {
+    diagramId: number; title: string; snapshot: LiveDoc; review: ReviewState;
+    /** Codes on moves no longer in the diagram. */
+    orphanCodes: (LayerCode & { userId: number })[];
+  }[];
+}
+export interface NewRound { name: string; diagramIds: number[]; coderIds: number[] }
+export interface RoundCandidate { diagramId: number; title: string }
+/** A consensus pick; a null type is an explicit blank. */
+export interface ConsensusCode { supportType: SupportType | null; category: string | null; subtype: string | null }
+export interface FinalCode { moveId: string; supportType: SupportType; category: string | null; subtype: string | null }
+
+const roundDiagram = (rid: number, did: number) => `/api/rounds/${rid}/diagrams/${did}`;
+const move = (moveId: string) => encodeURIComponent(moveId);
+
+export const listRounds = (gid: number) => api<RoundSummary[]>(`/api/groups/${gid}/rounds`);
+
+export const roundCandidates = (gid: number) => api<RoundCandidate[]>(`/api/groups/${gid}/round-candidates`);
+
+export const createRound = (gid: number, body: NewRound) =>
+  api<RoundSummary>(`/api/groups/${gid}/rounds`, { method: 'POST', body });
+
+export const renameRound = (rid: number, name: string) =>
+  api<void>(`/api/rounds/${rid}`, { method: 'PATCH', body: { name } });
+
+export const addRoundDiagram = (rid: number, did: number) =>
+  api<void>(`/api/rounds/${rid}/diagrams`, { method: 'POST', body: { diagramId: did } });
+
+export const removeRoundDiagram = (rid: number, did: number) =>
+  api<void>(roundDiagram(rid, did), { method: 'DELETE' });
+
+export const addRoundCoder = (rid: number, uid: number) =>
+  api<void>(`/api/rounds/${rid}/coders`, { method: 'POST', body: { userId: uid } });
+
+export const removeRoundCoder = (rid: number, uid: number) =>
+  api<void>(`/api/rounds/${rid}/coders/${uid}`, { method: 'DELETE' });
+
+export const unlockDiagram = (rid: number, did: number) =>
+  api<void>(`${roundDiagram(rid, did)}/unlock`, { method: 'POST' });
+
+export const relockDiagram = (rid: number, did: number) =>
+  api<void>(`${roundDiagram(rid, did)}/relock`, { method: 'POST' });
+
+export const getRoundContext = (did: number) => api<RoundContext>(`/api/diagrams/${did}/round`);
+
+export const getMyCoding = (gid: number) => api<MyCodingItem[]>(`/api/groups/${gid}/my-coding`);
+
+export const getMyCodes = (rid: number, did: number) => api<LayerCode[]>(`${roundDiagram(rid, did)}/my-codes`);
+
+/** `coderId`: the user the codes belong to; the server refuses (401) when the
+ *  session is someone else's. */
+export const putMyCode = (rid: number, did: number, code: LayerCode, coderId?: number) => {
+  const { moveId, supportType, category, subtype, note, flagged } = code;
+  return api<void>(`${roundDiagram(rid, did)}/my-codes/${move(moveId)}`, {
+    method: 'PUT', body: { supportType, category, subtype, note, flagged, coderId },
+  });
+};
+
+export const submitDiagram = (rid: number, did: number) =>
+  api<void>(`${roundDiagram(rid, did)}/submit`, { method: 'POST' });
+
+export const unsubmitDiagram = (rid: number, did: number) =>
+  api<void>(`${roundDiagram(rid, did)}/submit`, { method: 'DELETE' });
+
+export const startReview = (rid: number, did: number) =>
+  api<void>(`${roundDiagram(rid, did)}/review`, { method: 'POST' });
+
+export const getReview = (rid: number, did: number) => api<ReviewState>(`${roundDiagram(rid, did)}/review`);
+
+export const putConsensus = (rid: number, did: number, moveId: string, code: ConsensusCode) => {
+  const { supportType, category, subtype } = code;
+  return api<void>(`${roundDiagram(rid, did)}/consensus/${move(moveId)}`, {
+    method: 'PUT', body: { supportType, category, subtype },
+  });
+};
+
+export const finalizeDiagram = (rid: number, did: number, codes: FinalCode[]) =>
+  api<{ versionId: number }>(`${roundDiagram(rid, did)}/finalize`, { method: 'POST', body: { codes } });
+
+export const reopenReview = (rid: number, did: number) =>
+  api<void>(`${roundDiagram(rid, did)}/reopen`, { method: 'POST' });
+
+export const getRoundExport = (rid: number) => api<RoundExport>(`/api/rounds/${rid}/export`);

@@ -57,7 +57,7 @@ export function ConfirmHost() {
       }
     >
       <div className="px-5 py-4">
-        <p className="text-sm leading-relaxed" style={{ color: theme.sidebar.text }}>
+        <p className="text-sm leading-relaxed whitespace-pre-line" style={{ color: theme.sidebar.text }}>
           {message}
         </p>
       </div>

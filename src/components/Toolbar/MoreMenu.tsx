@@ -9,11 +9,13 @@ interface MoreMenuProps {
   onOpenSettings: () => void;
   onOpenAbout: () => void;
   onClear: () => void;
+  /** Clear is unavailable (the open diagram's content is locked for coding). */
+  clearDisabled?: boolean;
 }
 
 const ITEM_COUNT = 3;
 
-export function MoreMenu({ onOpenSettings, onOpenAbout, onClear }: MoreMenuProps) {
+export function MoreMenu({ onOpenSettings, onOpenAbout, onClear, clearDisabled }: MoreMenuProps) {
   const { isOpen, toggle, close, menuRef, triggerRef } = useMenu();
   const activeIndexRef = useRef(0);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -112,6 +114,7 @@ export function MoreMenu({ onOpenSettings, onOpenAbout, onClear }: MoreMenuProps
             icon={Trash2}
             label="Clear diagram"
             variant="danger"
+            disabled={clearDisabled}
             onClick={() => run(onClear)}
           />
         </div>

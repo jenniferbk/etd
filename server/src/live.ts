@@ -315,6 +315,12 @@ export class LiveRooms {
     this.rooms.get(diagramId)?.send('chat', message);
   }
 
+  /** Tell whoever has the diagram open that its coding round changed
+   *  ('round') or a consensus code changed ('review'). No-op when nobody does. */
+  notify(diagramId: number, event: 'round' | 'review', data: unknown): void {
+    this.rooms.get(diagramId)?.send(event, data);
+  }
+
   /** Save now as a new version (⌘S). Returns the new version id, or null if no room. */
   checkpoint(diagramId: number, userId: number): number | null {
     const room = this.rooms.get(diagramId);
