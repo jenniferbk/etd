@@ -168,11 +168,16 @@ describe('coder layers', () => {
     // Finalized or removed diagrams refuse writes too.
     db.prepare(`UPDATE round_diagrams SET finalized_at = datetime('now') WHERE round_id = ? AND diagram_id = ?`)
       .run(rid, d1);
-    expect((await put(A.token, 'm1', code())).status).toBe(409);
+    for (const r of [await put(A.token, 'm1', code()), await submit(A.token), await unsubmit(B.token)]) {
+      expect(r.status).toBe(409);
+      expect(r.body).toEqual({ error: 'review has started' });
+    }
     db.prepare(`UPDATE round_diagrams SET finalized_at = NULL, review_started_at = NULL, removed_at = datetime('now')
                 WHERE round_id = ? AND diagram_id = ?`).run(rid, d1);
-    expect((await put(A.token, 'm1', code())).status).toBe(409);
-    expect((await submit(A.token)).status).toBe(409);
+    for (const r of [await put(A.token, 'm1', code()), await submit(A.token), await unsubmit(B.token)]) {
+      expect(r.status).toBe(409);
+      expect(r.body).toEqual({ error: 'review has started' });
+    }
   });
 
   it('a move deleted during an unlock-to-fix keeps its row in coder_codes but is not returned or counted; a move added is absent (uncoded)', async () => {

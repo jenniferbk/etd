@@ -476,11 +476,12 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
   }
 
   /** Layer writes (codes, submit, take back) are allowed only while the
-   *  diagram is being coded; sends 409 otherwise. */
+   *  diagram is being coded; sends 409 'review has started' otherwise
+   *  (review started, finalized, or removed: one terminal message for the
+   *  client's coding mode). */
   function assertCoding(res: Response, rd: RoundDiagramRow): boolean {
-    const state = diagramState(rd);
-    if (state === 'coding') return true;
-    res.status(409).json({ error: state === 'removed' ? 'diagram is not open in this round' : 'review has started' });
+    if (diagramState(rd) === 'coding') return true;
+    res.status(409).json({ error: 'review has started' });
     return false;
   }
 
