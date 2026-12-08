@@ -1,6 +1,7 @@
 // Coding rounds: starting and changing rounds, round context for a diagram,
-// and My coding. Any group member can do every round action; every action is
-// written to round_log. See the phase 2 plan's shared contract.
+// My coding, and each coder's private layer with per-diagram Submit. Any group
+// member can do every round action; every action is written to round_log. See
+// the phase 2 plan's shared contract.
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { requireAuth } from '../auth.js';
@@ -11,7 +12,7 @@ import { movesOf } from '../rounds/moves.js';
 import {
   codedCount, codesDiagram, currentSnapshot, currentVersionIdOf, diagramState, isOpenState,
   isSubmitted, isVetted, openRoundFor, writeRoundLog,
-  type DiagramRoundState, type RoundCoderRow, type RoundDiagramRow, type RoundRow,
+  type DiagramRoundState, type RoundCoderRow, type RoundDiagramRow, type RoundRow, type SupportType,
 } from '../rounds/db.js';
 
 interface RoundCoder { userId: number; displayName: string; removed: boolean }
@@ -26,6 +27,10 @@ interface RoundSummary {
 interface MyCodingItem {
   roundId: number; roundName: string; diagramId: number; title: string; state: 'coding' | 'review';
   coded: number; total: number; submitted: boolean;
+}
+interface LayerCode {
+  moveId: string; supportType: SupportType; category: string | null; subtype: string | null; note: string;
+  flagged: boolean;
 }
 
 /** A refusal raised inside a transaction (rolls it back) and sent as JSON. */
@@ -437,6 +442,139 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
       )
       .get(diagramId) as { roundId: number; roundName: string; finalizedAt: string } | undefined;
     res.json({ current, lastFinalized: lastFinalized ?? null, currentVersionId: currentVersionIdOf(db, live, diagramId) });
+  });
+
+  // Coder layers (spec 3.5): each coder reads and writes only their own codes
+  // for a diagram, and submits per diagram. Before a diagram's review starts
+  // nobody else, group or site admins included, can read a coder's layer.
+
+  /** The round diagram from :rid/:did when the caller is an active coder of
+   *  the round; else sends 400/403/404. */
+  function layerFor(req: Request, res: Response): { round: RoundRow; rd: RoundDiagramRow } | null {
+    const round = roundForMember(req, res);
+    if (!round) return null;
+    const diagramId = intParam(req.params.did);
+    if (diagramId === null) {
+      res.status(400).json({ error: 'invalid diagram id' });
+      return null;
+    }
+    const rd = db
+      .prepare('SELECT * FROM round_diagrams WHERE round_id = ? AND diagram_id = ?')
+      .get(round.id, diagramId) as RoundDiagramRow | undefined;
+    if (!rd) {
+      res.status(404).json({ error: 'diagram is not in this round', diagramId });
+      return null;
+    }
+    const coder = db
+      .prepare('SELECT removed_at FROM round_coders WHERE round_id = ? AND user_id = ?')
+      .get(round.id, req.user!.id) as Pick<RoundCoderRow, 'removed_at'> | undefined;
+    if (!coder || coder.removed_at !== null) {
+      res.status(403).json({ error: 'not a coder in this round' });
+      return null;
+    }
+    return { round, rd };
+  }
+
+  /** Layer writes (codes, submit, take back) are allowed only while the
+   *  diagram is being coded; sends 409 otherwise. */
+  function assertCoding(res: Response, rd: RoundDiagramRow): boolean {
+    const state = diagramState(rd);
+    if (state === 'coding') return true;
+    res.status(409).json({ error: state === 'removed' ? 'diagram is not open in this round' : 'review has started' });
+    return false;
+  }
+
+  const layerCodeSchema = z
+    .object({
+      supportType: z.enum(['action', 'question', 'other']),
+      category: z.string().nullable(),
+      subtype: z.string().nullable(),
+      note: z.string().max(2000),
+      flagged: z.boolean(),
+    })
+    .refine((c) => c.supportType !== 'action' || (c.category === null && c.subtype === null));
+
+  router.get('/rounds/:rid/diagrams/:did/my-codes', (req, res) => {
+    const layer = layerFor(req, res);
+    if (!layer) return;
+    const { round, rd } = layer;
+    const moveIds = new Set(movesOf(currentSnapshot(db, live, rd.diagram_id)).map((m) => m.id));
+    const rows = db
+      .prepare(
+        `SELECT move_id, support_type, category, subtype, note, flagged FROM coder_codes
+         WHERE round_id = ? AND diagram_id = ? AND user_id = ? ORDER BY move_id`,
+      )
+      .all(round.id, rd.diagram_id, req.user!.id) as {
+        move_id: string; support_type: SupportType; category: string | null; subtype: string | null;
+        note: string; flagged: number;
+      }[];
+    // Codes on moves deleted during an unlock-to-fix stay in the table but
+    // aren't part of the layer.
+    const codes: LayerCode[] = rows.filter((r) => moveIds.has(r.move_id)).map((r) => ({
+      moveId: r.move_id,
+      supportType: r.support_type,
+      category: r.category,
+      subtype: r.subtype,
+      note: r.note,
+      flagged: r.flagged !== 0,
+    }));
+    res.json(codes);
+  });
+
+  router.put('/rounds/:rid/diagrams/:did/my-codes/:moveId', (req, res) => {
+    const layer = layerFor(req, res);
+    if (!layer) return;
+    const { round, rd } = layer;
+    if (!assertCoding(res, rd)) return;
+    const parsed = layerCodeSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'invalid request' });
+      return;
+    }
+    const moveId = req.params.moveId;
+    if (!movesOf(currentSnapshot(db, live, rd.diagram_id)).some((m) => m.id === moveId)) {
+      res.status(404).json({ error: 'no such responsive move' });
+      return;
+    }
+    const c = parsed.data;
+    db.prepare(
+      `INSERT INTO coder_codes (round_id, diagram_id, move_id, user_id, support_type, category, subtype, note, flagged)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (round_id, diagram_id, move_id, user_id) DO UPDATE SET
+         support_type = excluded.support_type, category = excluded.category, subtype = excluded.subtype,
+         note = excluded.note, flagged = excluded.flagged, updated_at = datetime('now')`,
+    ).run(round.id, rd.diagram_id, moveId, req.user!.id, c.supportType, c.category, c.subtype, c.note,
+      c.flagged ? 1 : 0);
+    res.status(204).end();
+  });
+
+  // Submit / take back. Repeating either is a no-op (not logged again).
+  router.post('/rounds/:rid/diagrams/:did/submit', (req, res) => {
+    const layer = layerFor(req, res);
+    if (!layer) return;
+    const { round, rd } = layer;
+    if (!assertCoding(res, rd)) return;
+    db.transaction(() => {
+      const added = db
+        .prepare('INSERT OR IGNORE INTO coder_submissions (round_id, diagram_id, user_id) VALUES (?, ?, ?)')
+        .run(round.id, rd.diagram_id, req.user!.id).changes;
+      if (added > 0) writeRoundLog(db, round.id, rd.diagram_id, req.user!.id, 'submit');
+    })();
+    res.status(204).end();
+  });
+
+  router.delete('/rounds/:rid/diagrams/:did/submit', (req, res) => {
+    const layer = layerFor(req, res);
+    if (!layer) return;
+    const { round, rd } = layer;
+    if (!assertCoding(res, rd)) return;
+    db.transaction(() => {
+      const removed = db
+        .prepare('DELETE FROM coder_submissions WHERE round_id = ? AND diagram_id = ? AND user_id = ?')
+        .run(round.id, rd.diagram_id, req.user!.id).changes;
+      if (removed > 0) writeRoundLog(db, round.id, rd.diagram_id, req.user!.id, 'unsubmit');
+    })();
+    res.status(204).end();
   });
 
   router.get('/groups/:gid/my-coding', (req, res) => {
