@@ -136,6 +136,11 @@ describe('coder layers', () => {
     expect(codeRows(A.id)).toEqual([{ moveId: 'm1' }]);
   });
 
+  it('a save naming a coder from a non-coder\'s session is 401 too, not 403, so the tab keeps the codes', async () => {
+    const { A, other, put } = await setup();
+    expect((await put(other.token, 'm1', { ...code(), coderId: A.id })).status).toBe(401);
+  });
+
   it('submit and take back; both logged; my-coding shows submitted', async () => {
     const { A, B, d1, submit, unsubmit, myCoding, logActions, other } = await setup();
     expect((await myCoding(A.token))[0]).toMatchObject({ diagramId: d1, submitted: false });

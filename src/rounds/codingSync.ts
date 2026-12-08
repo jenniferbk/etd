@@ -261,7 +261,11 @@ function onTerminal(err: unknown): void {
   clearTimers();
   const signedOut = terminalStatus === 401;
   useCodingStore.setState({ saveState: signedOut ? 'signedOut' : 'stopped' });
-  if (!switching && !signedOut) {
+  // Signed out, or the session is now someone else's: keep the codes here,
+  // unsaved, until the coder signs back in. Reloading the context would ask
+  // as whoever is signed in now.
+  if (signedOut) return;
+  if (!switching) {
     useToastStore.getState().addToast('error', friendlyError(err));
   }
   const { diagramId } = useCodingStore.getState();
@@ -280,12 +284,20 @@ function onTerminal(err: unknown): void {
  *  coder signs back in. */
 function resumeAfterSignIn(): void {
   if (!active() || !terminal || terminalStatus !== 401 || getToken() === null) return;
+  const user = useAuthStore.getState().user;
+  if (coderId !== undefined && user !== null && user.id !== coderId) return;
   terminal = false;
   terminalStatus = null;
   useCodingStore.setState({ saveState: pending().length > 0 ? 'saving' : 'saved' });
   const gen = generation;
   if (!pollTimer) pollTimer = setInterval(() => void poll(gen), POLL_MS);
-  void run();
+  const { diagramId } = useCodingStore.getState();
+  void run().then(() => {
+    // Held after the canvas moved on: done once everything is saved.
+    if (gen === generation && diagramId !== null && !onCanvas(diagramId) && !hasUnsavedCodes()) {
+      useCodingStore.getState().stop();
+    }
+  });
 }
 
 /** Send every pending write now; resolves when done (saved or not). */
@@ -336,13 +348,17 @@ function switchOut(context: ReturnType<typeof getOpenRoundContext>): void {
     void openLibraryDiagram(diagramId).finally(done);
   } else {
     // Not on the canvas: the next open loads the right mode.
-    void flushCoding().then(() => useCodingStore.getState().stop()).finally(done);
+    void flushCoding().then(() => {
+      if (!hasUnsavedCodes() || (terminal && terminalStatus === 409)) useCodingStore.getState().stop();
+    }).finally(done);
   }
 }
 
 // ---- entering coding from an open master ---------------------------------------
 
 let ensuring = false;
+let ensureRetry: ReturnType<typeof setTimeout> | null = null;
+const ENSURE_RETRY_MS = 250;
 
 /** The diagram on the canvas is now this user's to code (a round started or
  *  they were added as a coder while it was open on the master, or a reconnect
@@ -351,12 +367,18 @@ let ensuring = false;
  *  way in. If that fails, fall back to View master (locked, nothing to lose)
  *  rather than leave the master under a coding banner. */
 function ensureCodingCopy(): void {
-  if (ensuring || isOpeningDiagram()) return;
+  if (ensuring || isOpeningDiagram()) {
+    // Check again once that open has landed: a trigger during it isn't lost.
+    if (ensureRetry) clearTimeout(ensureRetry);
+    ensureRetry = setTimeout(() => { ensureRetry = null; ensureCodingCopy(); }, ENSURE_RETRY_MS);
+    return;
+  }
   const cloud = useCloudStore.getState();
   const id = cloud.diagramId;
   if (id === null || cloud.view !== 'canvas' || cloud.preview !== null) return;
-  if (useCodingStore.getState().diagramId === id) return;
   const r = useRoundStore.getState();
+  const coding = useCodingStore.getState();
+  if (coding.diagramId === id && coding.roundId === r.context?.current?.roundId) return;
   if (r.diagramId !== id || modeFor(r.context, r.viewMaster, r.viewReviewRoundId) !== 'coding') return;
   ensuring = true;
   void openLibraryDiagram(id)
@@ -455,15 +477,17 @@ function sendWithKeepalive(): void {
 function attachWindow(gen: number): void {
   if (typeof window === 'undefined') return;
   const onBeforeUnload = (e: BeforeUnloadEvent) => {
-    if (!hasUnsavedCodes()) return;
+    if (!hasUnsavedCodes() || (terminal && terminalStatus === 409)) return;
     e.preventDefault();
     e.returnValue = '';
   };
   const onPageHide = () => sendWithKeepalive();
   const onFocus = () => {
-    // Signed in again in another tab: try saving again.
+    // Signed in again in another tab: try saving again. The save itself tells
+    // (401) whether the session is still someone else's; don't poll until then.
+    const wasSignedOut = terminal && terminalStatus === 401;
     resumeAfterSignIn();
-    void poll(gen);
+    if (!wasSignedOut) void poll(gen);
   };
   window.addEventListener('beforeunload', onBeforeUnload);
   window.addEventListener('pagehide', onPageHide);

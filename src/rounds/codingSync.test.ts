@@ -26,9 +26,10 @@ vi.mock('../api/rounds', async (orig) => ({
   getRoundContext: api.getRoundContext,
 }));
 const reopen = vi.hoisted(() => vi.fn(async () => true));
+const opening = vi.hoisted(() => ({ now: false }));
 vi.mock('../components/Workspace/openLibraryDiagram', () => ({
   openLibraryDiagram: reopen,
-  isOpeningDiagram: () => false,
+  isOpeningDiagram: () => opening.now,
 }));
 
 import { useAuthStore } from '../api/authStore';
@@ -206,6 +207,41 @@ describe('coding sync', () => {
     useAuthStore.setState({ user: null });
   });
 
+  it('after a 401, codes are kept even when the canvas moves on; only the coder signing back in saves them', async () => {
+    useCodingStore.getState().stop();
+    useAuthStore.setState({ user: { id: 7, email: 'coder@example.invalid', displayName: 'Coder' } as never });
+    useCodingStore.getState().start(ROUND, DIAGRAM, []);
+    api.putMyCode.mockRejectedValue(new ApiError(401, 'unauthorized'));
+    code('m1', 'question', 'q1');
+    await vi.advanceTimersByTimeAsync(800);
+    expect(useCodingStore.getState().saveState).toBe('signedOut');
+    expect(api.getRoundContext).not.toHaveBeenCalled();
+    // Signed out: the canvas leaves the diagram.
+    useAuthStore.setState({ user: null });
+    setToken(null);
+    useCloudStore.getState().clearCloudTarget();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(useCodingStore.getState().diagramId).toBe(DIAGRAM);
+    expect(hasUnsavedCodes()).toBe(true);
+    // Someone else signs in on this tab: nothing is sent for them.
+    const calls = api.putMyCode.mock.calls.length;
+    setToken('other-token');
+    useAuthStore.setState({ user: { id: 8, email: 'other@example.invalid', displayName: 'Other' } as never });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.putMyCode.mock.calls.length).toBe(calls);
+    expect(hasUnsavedCodes()).toBe(true);
+    // The coder signs back in: the codes go out under their name, and the held copy stops.
+    api.putMyCode.mockReset().mockResolvedValue(undefined);
+    setToken('coder-token');
+    useAuthStore.setState({ user: { id: 7, email: 'coder@example.invalid', displayName: 'Coder' } as never });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent().map((c) => c.moveId)).toEqual(['m1']);
+    expect(api.putMyCode.mock.calls[0][3]).toBe(7);
+    expect(useCodingStore.getState().diagramId).toBeNull();
+    useAuthStore.setState({ user: null });
+    setToken(null);
+  });
+
   it('after a 401, signing in again resumes saving', async () => {
     api.putMyCode.mockRejectedValueOnce(new ApiError(401, 'unauthorized'));
     api.getRoundContext.mockRejectedValue(new ApiError(401, 'unauthorized'));
@@ -299,6 +335,17 @@ describe('entering coding from an open master', () => {
     expect(reopen).toHaveBeenCalledTimes(1);
     expect(useRoundStore.getState().viewMaster).toBe(true);
     expect(isCodingCanvas()).toBe(false);
+  });
+
+  it('a context that turns coding while another open is landing is checked again once it lands', async () => {
+    opening.now = true;
+    await useRoundStore.getState().loadContext(DIAGRAM);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reopen).not.toHaveBeenCalled();
+    opening.now = false;
+    await vi.advanceTimersByTimeAsync(300);
+    expect(reopen).toHaveBeenCalledTimes(1);
+    expect(reopen).toHaveBeenCalledWith(DIAGRAM);
   });
 
   it('no codes are written to the layer from the master while no coding copy is loaded', async () => {

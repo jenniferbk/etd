@@ -589,6 +589,13 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
   });
 
   router.put('/rounds/:rid/diagrams/:did/my-codes/:moveId', (req, res) => {
+    // Before anything else: a tab whose session is now someone else's (even a
+    // non-coder) hears 401, so it keeps the codes until the coder signs in.
+    const claimed = (req.body as { coderId?: unknown } | undefined)?.coderId;
+    if (typeof claimed === 'number' && claimed !== req.user!.id) {
+      res.status(401).json({ error: 'signed in as a different user' });
+      return;
+    }
     const layer = layerFor(req, res);
     if (!layer) return;
     const { round, rd } = layer;
@@ -596,10 +603,6 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
     const parsed = layerCodeSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'invalid request' });
-      return;
-    }
-    if (parsed.data.coderId !== undefined && parsed.data.coderId !== req.user!.id) {
-      res.status(401).json({ error: 'signed in as a different user' });
       return;
     }
     const moveId = req.params.moveId;

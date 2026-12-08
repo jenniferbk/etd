@@ -319,7 +319,9 @@ function CodingBar({ current, diagramId, title }: {
   // The coding copy is loaded only once the coding store follows this
   // diagram. Until then (the master was open when this diagram became the
   // user's to code, and it is being reopened) there is nothing to save or submit.
-  const loaded = useCodingStore((s) => s.diagramId) === diagramId;
+  const codingDiagramId = useCodingStore((s) => s.diagramId);
+  const codingRoundId = useCodingStore((s) => s.roundId);
+  const loaded = codingDiagramId === diagramId && codingRoundId === current.roundId;
   const groupId = useCloudStore((s) => s.groupId);
   const [busy, setBusy] = useState(false);
 
