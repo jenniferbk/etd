@@ -143,7 +143,7 @@ Client modes (T5): `type DiagramMode = 'master' | 'coding' | 'review'`; `modeFor
 
 ### Task 2: Server — the lock and Unlock to fix
 
-**Files:** Create `server/src/rounds/lock.ts`, `server/src/rounds/lock.test.ts`, `server/src/routes/lock.test.ts`. Modify `server/src/routes/diagrams.ts` (checks), `server/src/routes/rounds.ts` (unlock/relock), `server/src/live.ts` (`notify`; SSE event names `round`, `review`).
+**Files:** Create `server/src/rounds/lock.ts`, `server/src/rounds/lock.test.ts`, `server/src/routes/lock.test.ts`. Modify `server/src/routes/diagrams.ts` (checks), `server/src/routes/rounds.ts` (unlock/relock; `notify` after removeDiagram), `server/src/live.ts` (`notify`; SSE event names `round`, `review`).
 
 **Interfaces:** Consumes `openRoundFor` (T1). Produces `lockFor(db, diagramId): {roundName: string} | null` (locked = open and not unlocked); `opViolation(op: Op): string | null`; `docViolation(before: unknown, after: unknown): string | null`; `statusViolation(op | after doc): boolean`; `LiveRooms.notify(diagramId, event, data)`.
 
@@ -162,9 +162,10 @@ Classification (spec §3.4; these decisions are fixed):
   - `trash (DELETE /diagrams/:id) and permanent delete → 423, also while unlocked to fix`.
   - `episode status cannot leave vetted, even while unlocked`.
   - `unlock → content writes accepted; relock → refused again`; `GET /diagrams/:id/round` shows `locked:false, unlockedBy:<displayName>` while unlocked; both are logged.
+  - `removing a diagram from its round sends a round event`: an SSE client open on that diagram's room receives a `round` event after `DELETE /rounds/:rid/diagrams/:did` returns 204.
   - `old-tab compatibility`: a diagram in no round accepts everything exactly as before.
 - [ ] **Step 2: Run** `cd server && npx vitest run src/rounds/lock.test.ts src/routes/lock.test.ts` → FAIL.
-- [ ] **Step 3: Implement.** In `diagrams.ts`: `/live/ops` (after parse, before `live.apply`), `PUT /diagrams/:id` (needs the current doc: live doc or unpacked current version), `/groups/:id/data/apply` (inside the existing pre-check loop, before anything is applied), trash and permanent delete. Unlock/relock routes set/clear `unlocked_by/unlocked_at`, log, and `notify(did,'round',{})`.
+- [ ] **Step 3: Implement.** In `diagrams.ts`: `/live/ops` (after parse, before `live.apply`), `PUT /diagrams/:id` (needs the current doc: live doc or unpacked current version), `/groups/:id/data/apply` (inside the existing pre-check loop, before anything is applied), trash and permanent delete. Unlock/relock routes set/clear `unlocked_by/unlocked_at`, log, and `notify(did,'round',{})`. In `rounds.ts` `DELETE /rounds/:rid/diagrams/:did` (built in T1), call `live.notify(diagramId,'round',{})` once `mutate(...)` returns ok, outside the transaction and just before `res.status(204).end()` (`live` is already in scope: `roundRoutes(db, live)`); without it, open tabs on a removed diagram keep showing the lock until their next poll.
 - [ ] **Step 4: Run** the step-2 command and the full server suite → PASS.
 - [ ] **Step 5: Commit** `feat(server): lock diagrams in an open round; Unlock to fix`.
 

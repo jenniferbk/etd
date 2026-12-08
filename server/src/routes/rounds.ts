@@ -290,6 +290,7 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
       ).run(round.id, diagramId);
       writeRoundLog(db, round.id, diagramId, req.user!.id, 'removeDiagram');
     });
+    // T2 adds LiveRooms.notify and calls live.notify(diagramId, 'round', {}) here (contract).
     if (ok) res.status(204).end();
   });
 
