@@ -95,7 +95,7 @@ export function DataToolbar({
             className={buttonClass}
             onClick={onImport}
             disabled={transferDisabled !== null}
-            title={transferDisabled ?? 'Import Clip, Status, SG/WC, Discipline, Type and Kind from an exported workbook'}
+            title={transferDisabled ?? 'Import Clip, Status, SG/WC, Discipline, Type, Category and Kind from an exported workbook'}
           >
             <Upload size={14} />
             Import

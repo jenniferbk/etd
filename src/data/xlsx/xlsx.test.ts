@@ -5,7 +5,7 @@ import { DATA_COLUMNS } from '../columns';
 import { editsToOps } from '../edits';
 import { applyOps, type LiveDoc } from '../../live/ops';
 import type { Codebook, CodebookKind, DataColumnKey, DiagramDocInput } from '../types';
-import { buildExportWorkbook, colLetter, exportFileName, loadExcelJS } from './exportWorkbook';
+import { buildExportWorkbook, exportFileName, loadExcelJS } from './exportWorkbook';
 import { NotAnExportError, planImport, planToEdits, plansDiffer, readExportWorkbook, summarizeEdits } from './importWorkbook';
 
 // ---- synthetic fixtures (no real diagram content)
@@ -143,29 +143,61 @@ describe('xlsx export', () => {
     const r = rowWhere(ws, 'component_id', 'unlinked:1');
     expect(ws.getCell(r, col('part')).value).toBe('—');
     expect(ws.getCell(r, col('content')).value).toBe('(not linked to a component)');
-    // Category is a formula against the codebook.
     const qr = rowWhere(ws, 'move_id_question', 'qm1');
-    const k = colLetter(col('question_kind'));
     expect(ws.getCell(qr, col('question_kind')).value).toBe('Clarify');
-    expect(ws.getCell(qr, col('question_category')).value).toMatchObject({
-      formula: `IF(${k}${qr}="","",IFERROR(VLOOKUP(${k}${qr},CodebookTable,2,FALSE),"? not in codebook"))`,
-    });
     expect(wb.getWorksheet('_etd')!.state).toBe('veryHidden');
   });
 
-  it('export defines QuestionKinds, OtherKinds, CodebookTable and a data validation on Kind cells', async () => {
-    const wb = await loadWb(await exportOf(fresh()));
-    expect(wb.definedNames.getRanges('QuestionKinds').ranges).toEqual(['Codebook!$A$2:$A$3']);
-    expect(wb.definedNames.getRanges('OtherKinds').ranges).toEqual(['Codebook!$A$4:$A$5']);
-    // Retired kinds sit below the active ones, still inside CodebookTable.
-    expect(wb.definedNames.getRanges('CodebookTable').ranges).toEqual(['Codebook!$A$2:$C$6']);
-    const cbs = wb.getWorksheet('Codebook')!;
-    expect(cbs.getRow(6).values).toEqual([undefined, 'Old question', 'cat kq3', 'Question', 'retired']);
+  it('category cells hold the resolved label as a value (no formula), and category-only moves export their category', async () => {
+    const b = docB();
+    b.elements.find((e) => e.id === 'qb')!.category = 'question:Requesting justification';
+    const wb = await loadWb(await exportOf([[1, docA()], [2, b]]));
     const ws = wb.getWorksheet('Data')!;
-    expect(ws.getCell(3, col('question_kind')).dataValidation).toMatchObject({ type: 'list', formulae: ['QuestionKinds'] });
-    expect(ws.getCell(4, col('other_kind')).dataValidation).toMatchObject({ type: 'list', formulae: ['OtherKinds'] });
-    expect(ws.getCell(3, col('untyped_kind')).dataValidation).toMatchObject({ type: 'list', formulae: [`INDIRECT(O3&"Kinds")`] });
-    expect(ws.getCell(3, col('status')).dataValidation).toMatchObject({ type: 'list', formulae: ['"vetted,not vetted"'] });
+    expect(ws.getCell(rowWhere(ws, 'move_id_question', 'qm1'), col('question_category')).value).toBe('Requesting clarification');
+    expect(ws.getCell(rowWhere(ws, 'move_id_other', 'om1'), col('other_category')).value).toBe('Revoicing');
+    const qb = rowWhere(ws, 'move_id_question', 'qb');
+    expect(ws.getCell(qb, col('question_category')).value).toBe('Requesting justification');
+    expect(ws.getCell(qb, col('question_kind')).value).toBeNull();
+    // An untyped move has no category: the cell is blank.
+    expect(ws.getCell(rowWhere(ws, 'move_id_untyped', 'u1'), col('untyped_category')).value).toBeNull();
+  });
+
+  it('Codebook sheet has a Categories table and the named ranges QuestionCategories, OtherCategories, AllCategories, QuestionKinds, OtherKinds, AllKinds; no INDIRECT anywhere', async () => {
+    const cb = makeCb();
+    // A retired category goes below the active ones.
+    cb.categories.push({ id: 'question:Old', label: 'Old', type: 'question', status: 'retired', position: 9 });
+    const wb = await loadWb(await exportOf(fresh(), cb));
+    const names = (n: string) => wb.definedNames.getRanges(n).ranges;
+    expect(names('QuestionKinds')).toEqual(['Codebook!$A$2:$A$3']);
+    expect(names('OtherKinds')).toEqual(['Codebook!$A$4:$A$5']);
+    expect(names('AllKinds')).toEqual(['Codebook!$A$2:$A$5']);
+    expect(names('QuestionCategories')).toEqual(['Codebook!$F$2:$F$4']);
+    expect(names('OtherCategories')).toEqual(['Codebook!$F$5:$F$6']);
+    expect(names('AllCategories')).toEqual(['Codebook!$F$2:$F$6']);
+    expect(names('CodebookTable')).toEqual([]);
+    const cbs = wb.getWorksheet('Codebook')!;
+    expect(cbs.getRow(1).values).toEqual([undefined, 'Kind', 'Category', 'Type', 'Status', undefined, 'Category', 'Type', 'Status']);
+    // Retired kinds sit below the active ones.
+    expect(cbs.getRow(6).values).toEqual([undefined, 'Old question', 'cat kq3', 'Question', 'retired', undefined, 'Evaluating', 'Other', 'active']);
+    const catCol = (r: number) => [2, 3, 4, 5, 6, 7].map((i) => cbs.getRow(i).getCell(r).value);
+    expect(catCol(6)).toEqual(['Requesting clarification', 'Requesting justification', 'cat kq3', 'Revoicing', 'Evaluating', 'Old']);
+    expect(cbs.getRow(7).getCell(8).value).toBe('retired');
+
+    const ws = wb.getWorksheet('Data')!;
+    const dv = (key: DataColumnKey) => ws.getCell(3, col(key)).dataValidation;
+    expect(dv('untyped_category')).toMatchObject({ type: 'list', formulae: ['AllCategories'] });
+    expect(dv('untyped_kind')).toMatchObject({ type: 'list', formulae: ['AllKinds'] });
+    expect(dv('question_category')).toMatchObject({ type: 'list', formulae: ['QuestionCategories'] });
+    expect(dv('question_kind')).toMatchObject({ type: 'list', formulae: ['QuestionKinds'] });
+    expect(dv('other_category')).toMatchObject({ type: 'list', formulae: ['OtherCategories'] });
+    expect(dv('other_kind')).toMatchObject({ type: 'list', formulae: ['OtherKinds'] });
+    expect(dv('status')).toMatchObject({ type: 'list', formulae: ['"vetted,not vetted"'] });
+    // No INDIRECT and no formulas in any cell or validation.
+    const model = (ws as unknown as { dataValidations: { model: Record<string, { formulae?: string[] }> } }).dataValidations.model;
+    for (const v of Object.values(model)) for (const f of v.formulae ?? []) expect(f).not.toMatch(/INDIRECT/i);
+    wb.eachSheet((sheet) => sheet.eachRow((row) => row.eachCell((c) => {
+      expect(typeof c.value === 'object' && c.value !== null && ('formula' in c.value || 'sharedFormula' in c.value)).toBe(false);
+    })));
   });
 });
 
@@ -190,8 +222,8 @@ describe('xlsx import', () => {
     const edits = (p: typeof a) => p.changes.map((c) => [c.diagramId, c.edit]);
     expect(a.changes).toHaveLength(2);
     expect(edits(a)).toEqual(expect.arrayContaining([
-      [1, { kind: 'moveKind', moveId: 'qm1', kindId: 'kq2' }],
-      [1, { kind: 'moveKind', moveId: 'om1', kindId: 'ko2' }],
+      [1, { kind: 'moveKind', moveId: 'qm1', kindId: 'kq2', categoryId: 'question:Requesting justification' }],
+      [1, { kind: 'moveKind', moveId: 'om1', kindId: 'ko2', categoryId: 'other:Evaluating' }],
     ]));
     expect(new Set(edits(b).map((e) => JSON.stringify(e)))).toEqual(new Set(edits(a).map((e) => JSON.stringify(e))));
     expect(b.conflicts).toEqual([]);
@@ -236,7 +268,7 @@ describe('xlsx import', () => {
     const edits = planToEdits(plan, () => 'diagram').get(1)!;
     expect(edits).toEqual([
       { kind: 'moveType', moveId: 'u1', supportType: 'question' },
-      { kind: 'moveKind', moveId: 'u1', kindId: 'kq1' },
+      { kind: 'moveKind', moveId: 'u1', kindId: 'kq1', categoryId: 'question:Requesting clarification' },
     ]);
     expect(plan.summary).toEqual({ movesRecoded: 1, diagrams: 1, episodeFields: 0 });
     // Applied in order, the move ends up a question with the kind.
@@ -289,11 +321,11 @@ describe('xlsx import', () => {
     const plan = planImport(await readExportWorkbook(buf), currentOf([[1, a], [2, docB()]]), makeCb());
     expect(plan.conflicts).toHaveLength(1);
     expect(plan.conflicts[0]).toMatchObject({
-      diagramId: 1, diagramValue: 'Old question', sheet: { kind: 'moveKind', moveId: 'qm1', kindId: 'kq2' },
+      diagramId: 1, diagramValue: 'Old question', sheet: { kind: 'moveKind', moveId: 'qm1', kindId: 'kq2', categoryId: 'question:Requesting justification' },
     });
-    expect(plan.changes.map((c) => c.edit)).toEqual([{ kind: 'moveKind', moveId: 'qb', kindId: 'kq1' }]);
+    expect(plan.changes.map((c) => c.edit)).toEqual([{ kind: 'moveKind', moveId: 'qb', kindId: 'kq1', categoryId: 'question:Requesting clarification' }]);
     expect(planToEdits(plan, () => 'diagram').get(1)).toBeUndefined();
-    expect(planToEdits(plan, () => 'sheet').get(1)).toEqual([{ kind: 'moveKind', moveId: 'qm1', kindId: 'kq2' }]);
+    expect(planToEdits(plan, () => 'sheet').get(1)).toEqual([{ kind: 'moveKind', moveId: 'qm1', kindId: 'kq2', categoryId: 'question:Requesting justification' }]);
   });
 
   it('a Kind that rides on a conflicting retype follows the retype choice', async () => {
@@ -309,7 +341,7 @@ describe('xlsx import', () => {
     expect(planToEdits(plan, () => 'diagram').get(1)).toBeUndefined();
     expect(planToEdits(plan, () => 'sheet').get(1)).toEqual([
       { kind: 'moveType', moveId: 'u2', supportType: 'question' },
-      { kind: 'moveKind', moveId: 'u2', kindId: 'kq2' },
+      { kind: 'moveKind', moveId: 'u2', kindId: 'kq2', categoryId: 'question:Requesting justification' },
     ]);
   });
 
@@ -435,6 +467,141 @@ describe('xlsx import', () => {
     expect(summarizeEdits(planToEdits(plan, () => 'diagram'))).toEqual({ movesRecoded: 0, diagrams: 0, episodeFields: 0 });
     expect(summarizeEdits(planToEdits(plan, () => 'sheet'))).toEqual({ movesRecoded: 1, diagrams: 1, episodeFields: 0 });
     expect(plan.summary).toEqual({ movesRecoded: 0, diagrams: 0, episodeFields: 0 });
+  });
+
+  it('kind change alone carries its category', async () => {
+    const buf = await editSheet(await exportOf(fresh()), (ws) => {
+      ws.getCell(rowWhere(ws, 'move_id_question', 'qm1'), col('question_kind')).value = 'Justify';
+    });
+    const plan = planImport(await readExportWorkbook(buf), currentOf(fresh()), makeCb());
+    expect(plan.skipped).toEqual([]);
+    expect(plan.conflicts).toEqual([]);
+    expect(plan.changes.map((c) => c.edit)).toEqual([
+      { kind: 'moveKind', moveId: 'qm1', kindId: 'kq2', categoryId: 'question:Requesting justification' },
+    ]);
+  });
+
+  it('category change alone → moveCategory, clearing a kind outside it', async () => {
+    const b = docB();
+    b.elements.find((e) => e.id === 'qb')!.category = 'question:Requesting justification';
+    const docs = (): [number, LiveDoc][] => [[1, docA()], [2, structuredClone(b)]];
+    const buf = await editSheet(await exportOf(docs()), (ws) => {
+      ws.getCell(rowWhere(ws, 'move_id_question', 'qm1'), col('question_category')).value = 'requesting justification ';
+      ws.getCell(rowWhere(ws, 'move_id_question', 'qb'), col('question_category')).value = 'Requesting clarification';
+    });
+    const plan = planImport(await readExportWorkbook(buf), currentOf(docs()), makeCb());
+    expect(plan.skipped).toEqual([]);
+    expect(plan.conflicts).toEqual([]);
+    expect(plan.changes.map((c) => [c.diagramId, c.edit])).toEqual(expect.arrayContaining([
+      [1, { kind: 'moveCategory', moveId: 'qm1', categoryId: 'question:Requesting justification', clearKind: true }],
+      [2, { kind: 'moveCategory', moveId: 'qb', categoryId: 'question:Requesting clarification', clearKind: false }],
+    ]));
+    expect(plan.changes).toHaveLength(2);
+    expect(plan.summary).toEqual({ movesRecoded: 2, diagrams: 2, episodeFields: 0 });
+    const after = applyOps(docA(), editsToOps(planToEdits(plan, () => 'diagram').get(1)!, docA()));
+    const qm1 = after.elements.find((e) => e.id === 'qm1')!;
+    expect(qm1.category).toBe('question:Requesting justification');
+    expect(qm1.subtype ?? null).toBeNull();
+  });
+
+  it('category and kind both changed and disagree → category applied, kind skipped as kindCategoryMismatch', async () => {
+    const buf = await editSheet(await exportOf(fresh()), (ws) => {
+      const qb = rowWhere(ws, 'move_id_question', 'qb');
+      ws.getCell(qb, col('question_category')).value = 'Requesting clarification';
+      ws.getCell(qb, col('question_kind')).value = 'Justify';
+      // Agreeing changes both apply, category first.
+      const qa = rowWhere(ws, 'move_id_question', 'qa');
+      ws.getCell(qa, col('question_category')).value = 'Requesting clarification';
+      ws.getCell(qa, col('question_kind')).value = 'Clarify';
+    });
+    const plan = planImport(await readExportWorkbook(buf), currentOf(fresh()), makeCb());
+    expect(plan.skipped.map((s) => s.reason)).toEqual(['kindCategoryMismatch']);
+    expect(plan.conflicts).toEqual([]);
+    expect(planToEdits(plan, () => 'diagram').get(2)).toEqual([
+      { kind: 'moveCategory', moveId: 'qa', categoryId: 'question:Requesting clarification', clearKind: true },
+      { kind: 'moveCategory', moveId: 'qb', categoryId: 'question:Requesting clarification', clearKind: false },
+      { kind: 'moveKind', moveId: 'qa', kindId: 'kq1', categoryId: 'question:Requesting clarification' },
+    ]);
+  });
+
+  it('category label of the other type → categoryWrongType', async () => {
+    const buf = await editSheet(await exportOf(fresh()), (ws) => {
+      ws.getCell(rowWhere(ws, 'move_id_question', 'qa'), col('question_category')).value = 'Revoicing';
+    });
+    const plan = planImport(await readExportWorkbook(buf), currentOf(fresh()), makeCb());
+    expect(plan.changes).toEqual([]);
+    expect(plan.skipped.map((s) => s.reason)).toEqual(['categoryWrongType']);
+  });
+
+  it('unknown or retired category → categoryNotInCodebook', async () => {
+    const buf = await editSheet(await exportOf(fresh()), (ws) => {
+      ws.getCell(rowWhere(ws, 'move_id_question', 'qa'), col('question_category')).value = 'Nope';
+      ws.getCell(rowWhere(ws, 'move_id_question', 'qb'), col('question_category')).value = 'cat kq3';
+    });
+    const cb = makeCb();
+    cb.categories.find((c) => c.label === 'cat kq3')!.status = 'retired';
+    const plan = planImport(await readExportWorkbook(buf), currentOf(fresh()), cb);
+    expect(plan.changes).toEqual([]);
+    expect(plan.skipped.map((s) => s.reason)).toEqual(['categoryNotInCodebook', 'categoryNotInCodebook']);
+  });
+
+  it('untyped row: Type + Category → moveType then moveCategory', async () => {
+    const buf = await editSheet(await exportOf(fresh()), (ws) => {
+      const r = rowWhere(ws, 'move_id_untyped', 'u1');
+      ws.getCell(r, col('untyped_type')).value = 'Other';
+      ws.getCell(r, col('untyped_category')).value = 'Revoicing';
+    });
+    const plan = planImport(await readExportWorkbook(buf), currentOf(fresh()), makeCb());
+    expect(plan.skipped).toEqual([]);
+    const edits = planToEdits(plan, () => 'diagram').get(1)!;
+    expect(edits).toEqual([
+      { kind: 'moveType', moveId: 'u1', supportType: 'other' },
+      { kind: 'moveCategory', moveId: 'u1', categoryId: 'other:Revoicing', clearKind: false },
+    ]);
+    expect(plan.summary).toEqual({ movesRecoded: 1, diagrams: 1, episodeFields: 0 });
+    const after = applyOps(docA(), editsToOps(edits, docA()));
+    expect(after.elements.find((e) => e.id === 'u1')).toMatchObject({ supportType: 'other', category: 'other:Revoicing' });
+    // A Category alone on a still-untyped move needs a Type first.
+    const alone = await editSheet(await exportOf(fresh()), (ws) => {
+      ws.getCell(rowWhere(ws, 'move_id_untyped', 'u2'), col('untyped_category')).value = 'Revoicing';
+    });
+    const p2 = planImport(await readExportWorkbook(alone), currentOf(fresh()), makeCb());
+    expect(p2.changes).toEqual([]);
+    expect(p2.skipped).toHaveLength(1);
+  });
+
+  it('a Category the diagram also changed since export conflicts, and a Kind riding on it follows the choice', async () => {
+    const buf = await editSheet(await exportOf(fresh()), (ws) => {
+      const qa = rowWhere(ws, 'move_id_question', 'qa');
+      ws.getCell(qa, col('question_category')).value = 'Requesting clarification';
+      ws.getCell(qa, col('question_kind')).value = 'Clarify';
+    });
+    const b = docB();
+    // A teammate recoded qa to a category-only code after the export.
+    const qa = b.elements.find((e) => e.id === 'qa')!;
+    delete qa.subtype;
+    qa.category = 'question:cat kq3';
+    const plan = planImport(await readExportWorkbook(buf), currentOf([[1, docA()], [2, b]]), makeCb());
+    expect(plan.skipped).toEqual([]);
+    expect(plan.conflicts.map((c) => [c.key, c.diagramValue])).toEqual([
+      ['move:2:qa:category', 'cat kq3'],
+      ['move:2:qa:kind', '(blank)'],
+    ]);
+    expect(planToEdits(plan, () => 'diagram').size).toBe(0);
+    // The kind only applies when the category it rides on does.
+    expect(planToEdits(plan, (k) => (k.endsWith(':kind') ? 'sheet' : 'diagram')).size).toBe(0);
+    expect(planToEdits(plan, () => 'sheet').get(2)).toEqual([
+      { kind: 'moveCategory', moveId: 'qa', categoryId: 'question:Requesting clarification', clearKind: false },
+      { kind: 'moveKind', moveId: 'qa', kindId: 'kq1', categoryId: 'question:Requesting clarification' },
+    ]);
+  });
+
+  it('format 1 workbook is rejected with the different-version message', async () => {
+    const wb = await loadWb(await exportOf(fresh()));
+    wb.getWorksheet('_etd')!.getCell('B1').value = 1;
+    const read = readExportWorkbook(await toArrayBuffer(wb));
+    await expect(read).rejects.toBeInstanceOf(NotAnExportError);
+    await expect(read).rejects.toThrow(/different version of ETD.*Export all again/);
   });
 
   it('a non-export workbook throws NotAnExportError', async () => {

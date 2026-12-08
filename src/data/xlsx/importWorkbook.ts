@@ -2,13 +2,14 @@
 // cells to write. Rows are matched by their hidden IDs, never by position;
 // only cells that differ from the value recorded at export are written, and a
 // cell the diagram also changed since the export is a conflict, not a write.
+// Per move, edits go Type → Category → Kind (2026-12-07 spec §4.3).
 import type { CellValue, Worksheet } from 'exceljs';
 import type { LiveDoc } from '../../live/ops';
 import type { CellEdit } from '../edits';
 import type { Codebook, DataColumnKey, KindType, MoveSlot } from '../types';
 import { DATA_COLUMNS } from '../columns';
 import { clipSuggestion } from '../buildRows';
-import { findKindByLabel, resolveKind } from '../codebook';
+import { findCategoryByLabel, findKindByLabel, resolveCategory, resolveKind, resolveMoveCategory } from '../codebook';
 import {
   DATA_SHEET, EPISODE_FIELDS, FIRST_DATA_ROW, META_FIRST_KEY_ROW, META_FORMAT, META_MAGIC, META_SHEET,
   SLOT_COLUMNS, TYPE_LABEL, loadExcelJS, metaKey, type EpisodeField,
@@ -24,6 +25,7 @@ export class NotAnExportError extends Error {
 export type SheetTarget =
   | { kind: 'episode'; field: EpisodeField }
   | { kind: 'moveType'; moveId: string }
+  | { kind: 'moveCategory'; moveId: string; slot: MoveSlot }
   | { kind: 'moveKind'; moveId: string; slot: MoveSlot };
 
 export interface SheetCell {
@@ -42,12 +44,13 @@ export interface ReadWorkbook {
   cells: SheetCell[];
   /** Rows with content but no diagram id (added in Excel). */
   rowsWithoutIds: number[];
-  /** A Type or Kind typed on a row that has no move in that group. */
+  /** A Type, Category or Kind typed on a row that has no move in that group. */
   cellsWithoutIds: { row: number; column: string; value: string }[];
 }
 
 export type SkipReason =
   | 'diagramMissing' | 'moveDeleted' | 'kindNotInCodebook' | 'kindWrongType' | 'kindOnUntypedMove'
+  | 'categoryNotInCodebook' | 'categoryWrongType' | 'kindCategoryMismatch'
   | 'rowWithoutIds' | 'conflictingEpisodeValues' | 'invalidValue';
 
 export interface ImportChange { diagramId: number; edit: CellEdit; describe: string; dependsOn?: string }
@@ -57,7 +60,8 @@ export interface ImportConflict {
   describe: string;
   sheet: CellEdit;
   diagramValue: string;
-  /** A Kind applied after a retype only applies if that retype does. */
+  /** A Category or Kind applied after a retype (or a Kind after its row's
+   *  Category) only applies if that edit does. */
   dependsOn?: string;
 }
 export interface ImportSkip { row: number; reason: SkipReason; describe: string }
@@ -102,7 +106,8 @@ function locateColumns(ws: Worksheet): Map<DataColumnKey, number> {
     if (key && !found.has(key)) found.set(key, j);
   }
   const needed: DataColumnKey[] = [
-    ...EPISODE_FIELDS, 'untyped_type', 'untyped_kind', 'question_kind', 'other_kind',
+    ...EPISODE_FIELDS, 'untyped_type', 'untyped_category', 'untyped_kind',
+    'question_category', 'question_kind', 'other_category', 'other_kind',
     'move_id_untyped', 'move_id_question', 'move_id_other', 'diagram_id',
   ];
   const missing = needed.filter((k) => !found.has(k));
@@ -124,7 +129,9 @@ export async function readExportWorkbook(buf: ArrayBuffer): Promise<ReadWorkbook
   const meta = wb.getWorksheet(META_SHEET);
   if (!meta || cellText(meta.getCell('A1').value).text !== META_MAGIC) throw new NotAnExportError();
   if (Number(cellText(meta.getCell('B1').value).text) !== META_FORMAT) {
-    throw new NotAnExportError('This export was made by a different version of ETD and can’t be imported here.');
+    throw new NotAnExportError(
+      'This export was made by a different version of ETD and can’t be imported here. Export all again and use the new file.',
+    );
   }
   const groupId = Number(cellText(meta.getCell('B2').value).text);
   const exportedAt = cellText(meta.getCell('B3').value).text;
@@ -135,7 +142,7 @@ export async function readExportWorkbook(buf: ArrayBuffer): Promise<ReadWorkbook
     const entry: { value: string; label?: string } = { value: cellText(meta.getCell(r, 2).value).text };
     const label = meta.getCell(r, 3).value;
     if (label !== null && label !== undefined) entry.label = cellText(label).text;
-    else if (key.endsWith(':kind')) entry.label = '';
+    else if (key.endsWith(':kind') || key.endsWith(':category')) entry.label = '';
     originals.set(key, entry);
   }
 
@@ -164,8 +171,8 @@ export async function readExportWorkbook(buf: ArrayBuffer): Promise<ReadWorkbook
     for (const field of EPISODE_FIELDS) push({ kind: 'episode', field }, field);
     for (const slot of ['untyped', 'question', 'other'] as const) {
       const moveId = at(r, SLOT_COLUMNS[slot].id).text;
-      const kindKey = SLOT_COLUMNS[slot].kind;
-      const typed: DataColumnKey[] = slot === 'untyped' ? ['untyped_type', kindKey] : [kindKey];
+      const { category: categoryKey, kind: kindKey } = SLOT_COLUMNS[slot];
+      const typed: DataColumnKey[] = slot === 'untyped' ? ['untyped_type', categoryKey, kindKey] : [categoryKey, kindKey];
       if (!moveId) {
         for (const k of typed) {
           const v = at(r, k).text;
@@ -177,6 +184,7 @@ export async function readExportWorkbook(buf: ArrayBuffer): Promise<ReadWorkbook
         continue;
       }
       if (slot === 'untyped') push({ kind: 'moveType', moveId }, 'untyped_type');
+      push({ kind: 'moveCategory', moveId, slot }, categoryKey);
       push({ kind: 'moveKind', moveId, slot }, kindKey);
     }
   }
@@ -238,13 +246,19 @@ export function planImport(read: ReadWorkbook, current: Map<number, LiveDoc | nu
     return `“${text.length > 60 ? `${text.slice(0, 57)}…` : text}”`;
   };
   const kindName = (id: string) => (id === '' ? '' : resolveKind(cb, id).label);
+  const categoryName = (id: string) => (id === '' ? '' : resolveCategory(cb, id).label);
+  const storedKind = (el: El) => (typeof el.subtype === 'string' ? el.subtype : '');
+  /** The category a move shows (its kind's, else its own), as an id or ''. */
+  const shownCategory = (kindId: string, categoryId: string) =>
+    resolveMoveCategory(cb, { subtype: kindId || undefined, category: categoryId || undefined })?.id ?? '';
 
   // Group cells by the field they write.
   const byKey = new Map<string, SheetCell[]>();
   const keyOf = (c: SheetCell) =>
     c.target.kind === 'episode' ? metaKey.episode(c.diagramId, c.target.field)
       : c.target.kind === 'moveType' ? metaKey.moveType(c.diagramId, c.target.moveId)
-        : metaKey.moveKind(c.diagramId, c.target.moveId);
+        : c.target.kind === 'moveCategory' ? metaKey.moveCategory(c.diagramId, c.target.moveId)
+          : metaKey.moveKind(c.diagramId, c.target.moveId);
   for (const c of read.cells) {
     const k = keyOf(c);
     const list = byKey.get(k);
@@ -321,6 +335,80 @@ export function planImport(read: ReadWorkbook, current: Map<number, LiveDoc | nu
     }
   }
 
+  /** The type a Category or Kind on this row is read against (after a retype on
+   *  the same row), or why it can't be applied. */
+  function rowType(d: number, moveId: string, slot: MoveSlot, cur: SupportType):
+    { type: KindType; dependsOn?: string } | { skip: 'untyped' | 'retyped' } {
+    if (slot !== 'untyped') return cur === slot ? { type: slot } : { skip: 'retyped' };
+    const o = typeOutcome.get(metaKey.moveType(d, moveId));
+    const type = o?.target ?? cur;
+    return type === 'action' ? { skip: 'untyped' } : { type, dependsOn: o?.dependsOn };
+  }
+
+  // ---- categories next: a Kind changed on the same row must agree with its Category.
+  /** Per changed, valid Category cell (keyed by its move's kind key): the category
+   *  chosen and the edit a Kind on the row then rides on. */
+  const categoryOutcome = new Map<string, { categoryId: string | null; dependsOn?: string }>();
+  for (const [key, cells] of byKey) {
+    const t = cells[0].target;
+    if (t.kind !== 'moveCategory') continue;
+    const d = cells[0].diagramId;
+    const doc = docOf(d);
+    const el = doc ? moveOf(doc, t.moveId) : undefined;
+    const where = () => `${diagramName(d)} · move ${moveName(el, t.moveId)} Category`;
+    // Compared by label, so a category renamed in the codebook after export is not a change.
+    const got = reduce(key, cells, (v) => v.trim(), (v, o) => norm(v) === norm(o.label ?? ''), where, 'invalidValue');
+    if (!got) continue;
+    const row = got.cell.row;
+    if (!doc) { skip(row, 'diagramMissing', `Row ${row}: ${diagramName(d)} is no longer in this group.`); continue; }
+    if (!el) { skip(row, 'moveDeleted', `Row ${row}: the move was deleted from ${diagramName(d)} since the export.`); continue; }
+    const cur = asSupportType(el.supportType);
+    const at = rowType(d, t.moveId, t.slot, cur);
+    if ('skip' in at) {
+      if (at.skip === 'untyped') skip(row, 'kindOnUntypedMove', `Row ${row}: ${where()} ${shown(got.value)} needs a Type (Question or Other) first; the move is still untyped.`);
+      else skip(row, 'categoryWrongType', `Row ${row}: ${where()} ${shown(got.value)} wasn’t applied: the move is now typed ${typeDisplay(cur)} in the diagram.`);
+      continue;
+    }
+    const { type } = at;
+    let categoryId: string | null = null;
+    if (got.value !== '') {
+      const c = findCategoryByLabel(cb, got.value, type);
+      if (!c) {
+        const other = findCategoryByLabel(cb, got.value);
+        if (other) skip(row, 'categoryWrongType', `Row ${row}: ${where()} ${shown(got.value)} is a ${TYPE_LABEL[other.type]} category, but the move is typed ${TYPE_LABEL[type]}.`);
+        else skip(row, 'categoryNotInCodebook', `Row ${row}: ${where()} ${shown(got.value)} is not in the codebook.`);
+        continue;
+      }
+      if (c.status === 'retired') {
+        skip(row, 'categoryNotInCodebook', `Row ${row}: ${where()} ${shown(got.value)} is retired in the codebook.`);
+        continue;
+      }
+      categoryId = c.id;
+    }
+    const outcome: { categoryId: string | null; dependsOn?: string } = { categoryId, dependsOn: at.dependsOn };
+    categoryOutcome.set(metaKey.moveKind(d, t.moveId), outcome);
+    const curKind = storedKind(el);
+    const curCat = shownCategory(curKind, typeof el.category === 'string' ? el.category : '');
+    const retyping = type !== cur; // the retype clears the category, so it must be set again
+    if (!retyping && (categoryId ?? '') === curCat) continue;
+    // Same rule as the pickers: a new category keeps only a kind inside it.
+    const clearKind = !retyping && curKind !== '' && (categoryId === null || resolveKind(cb, curKind).categoryId !== categoryId);
+    const edit: CellEdit = { kind: 'moveCategory', moveId: t.moveId, categoryId, clearKind };
+    const label = categoryId === null ? '(blank)' : `“${categoryName(categoryId)}”`;
+    const describe = `${diagramName(d)} · move ${moveName(el, t.moveId)} → Category ${label}`;
+    const extra = at.dependsOn ? { dependsOn: at.dependsOn } : {};
+    // Re-derive the export-time category under today's codebook, so a kind moved
+    // to another category since the export isn't a conflict.
+    const origKind = read.originals.get(metaKey.moveKind(d, t.moveId))?.value ?? '';
+    const origCat = shownCategory(origKind, got.original.value);
+    if (curCat !== origCat) {
+      conflicts.push({ key, diagramId: d, describe, sheet: edit, diagramValue: categoryName(curCat) || '(blank)', ...extra });
+      outcome.dependsOn = key;
+    } else {
+      changes.push({ diagramId: d, edit, describe, ...extra });
+    }
+  }
+
   // ---- kinds and episode fields
   for (const [key, cells] of byKey) {
     const t = cells[0].target;
@@ -338,26 +426,20 @@ export function planImport(read: ReadWorkbook, current: Map<number, LiveDoc | nu
       if (!doc) { skip(row, 'diagramMissing', `Row ${row}: ${diagramName(d)} is no longer in this group.`); continue; }
       if (!el) { skip(row, 'moveDeleted', `Row ${row}: the move was deleted from ${diagramName(d)} since the export.`); continue; }
       const cur = asSupportType(el.supportType);
-      let type: SupportType;
-      let dependsOn: string | undefined;
-      if (slot === 'untyped') {
-        const o = typeOutcome.get(metaKey.moveType(d, t.moveId));
-        type = o?.target ?? cur;
-        dependsOn = o?.dependsOn;
-      } else {
-        type = slot;
-        if (cur !== slot) {
-          skip(row, 'kindWrongType', `Row ${row}: ${where()} ${shown(got.value)} wasn’t applied: the move is now typed ${typeDisplay(cur)} in the diagram.`);
-          continue;
-        }
-      }
-      if (type === 'action') {
-        skip(row, 'kindOnUntypedMove', `Row ${row}: ${where()} ${shown(got.value)} needs a Type (Question or Other) first; the move is still untyped.`);
+      const at = rowType(d, t.moveId, slot, cur);
+      if ('skip' in at) {
+        if (at.skip === 'untyped') skip(row, 'kindOnUntypedMove', `Row ${row}: ${where()} ${shown(got.value)} needs a Type (Question or Other) first; the move is still untyped.`);
+        else skip(row, 'kindWrongType', `Row ${row}: ${where()} ${shown(got.value)} wasn’t applied: the move is now typed ${typeDisplay(cur)} in the diagram.`);
         continue;
       }
+      const { type } = at;
+      // A Category changed on the same row goes first; the Kind then rides on it.
+      const cat = categoryOutcome.get(key);
+      const dependsOn = cat ? cat.dependsOn : at.dependsOn;
       let kindId: string | null = null;
+      let kindCategoryId = '';
       if (got.value !== '') {
-        const k = findKindByLabel(cb, got.value, type as KindType);
+        const k = findKindByLabel(cb, got.value, type);
         if (!k) {
           const other = findKindByLabel(cb, got.value);
           if (other) skip(row, 'kindWrongType', `Row ${row}: ${where()} ${shown(got.value)} is a ${TYPE_LABEL[other.type]} kind, but the move is typed ${TYPE_LABEL[type]}.`);
@@ -368,12 +450,21 @@ export function planImport(read: ReadWorkbook, current: Map<number, LiveDoc | nu
           skip(row, 'kindNotInCodebook', `Row ${row}: ${where()} ${shown(got.value)} is retired in the codebook.`);
           continue;
         }
+        // Only when both cells changed: a Kind changed alone carries its own category.
+        if (cat && k.categoryId && k.categoryId !== cat.categoryId) {
+          const wanted = cat.categoryId === null ? '(blank)' : `“${categoryName(cat.categoryId)}”`;
+          skip(row, 'kindCategoryMismatch',
+            `Row ${row}: ${where()} ${shown(got.value)} is in the category “${categoryName(k.categoryId)}”, but the row’s Category is ${wanted}, so the Kind wasn’t applied.`);
+          continue;
+        }
         kindId = k.id;
+        kindCategoryId = k.categoryId;
       }
-      const curId = typeof el.subtype === 'string' && el.subtype ? resolveKind(cb, el.subtype).id : '';
+      const curId = storedKind(el) ? resolveKind(cb, storedKind(el)).id : '';
       const retyping = type !== cur; // the retype clears the kind, so it must be set again
       if (!retyping && (kindId ?? '') === curId) continue;
-      const edit: CellEdit = { kind: 'moveKind', moveId: t.moveId, kindId };
+      // A kind carries its category, as in the pickers.
+      const edit: CellEdit = { kind: 'moveKind', moveId: t.moveId, kindId, ...(kindCategoryId ? { categoryId: kindCategoryId } : {}) };
       const label = kindId === null ? '(blank)' : `“${resolveKind(cb, kindId).label}”`;
       const describe = `${diagramName(d)} · move ${moveName(el, t.moveId)} → Kind ${label}`;
       const extra = dependsOn ? { dependsOn } : {};
@@ -422,7 +513,7 @@ export function summarizeEdits(edits: Map<number, CellEdit[]>): ImportPlan['summ
   for (const [d, list] of edits) {
     for (const e of list) {
       if (e.kind === 'episode') episodeFields++;
-      else if (e.kind === 'moveType' || e.kind === 'moveKind') moves.add(`${d}:${e.moveId}`);
+      else if (e.kind === 'moveType' || e.kind === 'moveCategory' || e.kind === 'moveKind') moves.add(`${d}:${e.moveId}`);
     }
   }
   return { movesRecoded: moves.size, diagrams: [...edits.values()].filter((l) => l.length > 0).length, episodeFields };
@@ -440,13 +531,21 @@ export function plansDiffer(a: ImportPlan, b: ImportPlan): boolean {
   return sig(a) !== sig(b);
 }
 
-const RANK: Partial<Record<CellEdit['kind'], number>> = { episode: 0, moveType: 1, moveKind: 2 };
+const RANK: Partial<Record<CellEdit['kind'], number>> = { episode: 0, moveType: 1, moveCategory: 2, moveKind: 3 };
 
-/** The edits to write per diagram. Within a move, moveType comes before moveKind. */
+/** The edits to write per diagram. Within a move: moveType, then moveCategory, then moveKind. */
 export function planToEdits(plan: ImportPlan, choose: (conflictKey: string) => 'diagram' | 'sheet'): Map<number, CellEdit[]> {
   const out = new Map<number, CellEdit[]>();
   const add = (d: number, e: CellEdit) => out.set(d, [...(out.get(d) ?? []), e]);
-  const follows = (dep?: string) => dep === undefined || choose(dep) === 'sheet';
+  // An edit follows its dependency chain: a Kind rides on a Category that may ride on a retype.
+  const depOf = new Map(plan.conflicts.map((c) => [c.key, c.dependsOn]));
+  const follows = (dep?: string): boolean => {
+    for (const seen = new Set<string>(); dep !== undefined && !seen.has(dep); dep = depOf.get(dep)) {
+      if (choose(dep) !== 'sheet') return false;
+      seen.add(dep);
+    }
+    return true;
+  };
   for (const c of plan.changes) if (follows(c.dependsOn)) add(c.diagramId, c.edit);
   for (const c of plan.conflicts) if (choose(c.key) === 'sheet' && follows(c.dependsOn)) add(c.diagramId, c.sheet);
   for (const list of out.values()) list.sort((a, b) => (RANK[a.kind] ?? 0) - (RANK[b.kind] ?? 0));

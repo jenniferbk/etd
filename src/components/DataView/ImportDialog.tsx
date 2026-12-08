@@ -34,6 +34,8 @@ interface ApplyResult {
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/** The edit a change rides on: a Kind can depend on its row's Category, either on a retype. */
+const dependsOnLabel = (key: string) => (key.endsWith(':category') ? 'Category' : 'Type');
 
 /** Counts follow the current conflict choices, so they match what Apply writes. */
 function summaryLine(plan: ImportPlan, edits: Map<number, CellEdit[]>): string {
@@ -228,7 +230,7 @@ export function ImportDialog({ open, onClose, groupId, codebook, onApplied }: Im
         {!failures && (
           <>
             <p className="text-sm text-[var(--text-secondary)]">
-              Choose a workbook made by Export all. Only Clip, Status, SG/WC, Discipline, and each move’s Type and Kind are read,
+              Choose a workbook made by Export all. Only Clip, Status, SG/WC, Discipline, and each move’s Type, Category, and Kind are read,
               and only cells you changed are written. Each diagram gets one labeled version you can restore from History.
             </p>
             <input
@@ -295,7 +297,7 @@ export function ImportDialog({ open, onClose, groupId, codebook, onApplied }: Im
                     ))}
                   </div>
                   {c.dependsOn && c.dependsOn !== c.key && (
-                    <div className="text-xs">Applies only if the Type change on this row is used too.</div>
+                    <div className="text-xs">Applies only if the {dependsOnLabel(c.dependsOn)} change on this row is used too.</div>
                   )}
                 </li>
               ))}
@@ -304,7 +306,7 @@ export function ImportDialog({ open, onClose, groupId, codebook, onApplied }: Im
               {plan.changes.map((c, i) => (
                 <li key={i} className="py-0.5!">
                   {c.describe}
-                  {c.dependsOn && <span className="text-xs"> (only if the Type change on this row is used)</span>}
+                  {c.dependsOn && <span className="text-xs"> (only if the {dependsOnLabel(c.dependsOn)} change on this row is used)</span>}
                 </li>
               ))}
             </Section>
