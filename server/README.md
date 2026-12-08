@@ -173,6 +173,23 @@ seed file, so do not re-run it after the team has renamed seeded kinds. It
 and merged or retired status is left as it is. Take a backup (Section 7)
 before running it against the production database.
 
+### Coding rounds
+
+Coding rounds (multi-coder coding, consensus review, finalize) need no setup.
+Their tables (`coding_rounds`, `round_diagrams`, `round_coders`,
+`coder_codes`, `coder_submissions`, `consensus_codes`, `round_log`) are
+created automatically when the server starts, with `CREATE TABLE IF NOT
+EXISTS`, so an existing database picks them up on its next restart and
+nothing already in it changes. While a diagram is in an open round its
+content is locked: the server refuses content writes (saves, History
+restores, library import through `/data/apply`, trashing) with **423** and
+the body `{ "error": "diagram is locked for coding", "roundName", "diagramId",
+"title" }`. Live edits (`/live/ops`) get the same body with **400** instead,
+because older browser tabs drop a refused batch only on a 400 and would
+otherwise resend it forever. Coders' codes, private notes, flags, consensus
+picks, and the round log are never deleted, so back them up with the rest of
+the database (Section 7).
+
 ## 4. COMS Mac setup
 
 This assumes a shared Mac in the COMS lab that stays powered on and logged
