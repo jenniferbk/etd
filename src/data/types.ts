@@ -53,9 +53,9 @@ export interface ResolvedCategory {
 export type DataColumnKey =
   | 'seq' | 'episode' | 'clip' | 'status' | 'sgwc' | 'discipline'
   | 'part' | 'contributor' | 'content' | 'who' | 'time' | 'qualifier'
-  | 'untyped_move' | 'untyped_by' | 'untyped_type' | 'untyped_kind' | 'untyped_category'
-  | 'question_move' | 'question_by' | 'question_kind' | 'question_category'
-  | 'other_move' | 'other_by' | 'other_kind' | 'other_category'
+  | 'untyped_move' | 'untyped_by' | 'untyped_type' | 'untyped_category' | 'untyped_kind'
+  | 'question_move' | 'question_by' | 'question_category' | 'question_kind'
+  | 'other_move' | 'other_by' | 'other_category' | 'other_kind'
   | 'links' | 'note'
   | 'component_id' | 'move_id_untyped' | 'move_id_question' | 'move_id_other'
   | 'diagram_id' | 'first_row_of_component';
@@ -79,6 +79,8 @@ export interface MoveCell {
   by: string;
   supportType: 'action' | 'question' | 'other';
   kind?: ResolvedKind;
+  /** The kind's category when the move has a known kind, else the stored one. */
+  category?: ResolvedCategory;
 }
 
 export interface ComponentCell {
@@ -90,6 +92,8 @@ export interface ComponentCell {
   who: string;
   time: string;
   qualifier: string;
+  /** Ids of the qualifiers folded into this component's row. */
+  qualifierIds: string[];
   links: string;
   note: string;
 }

@@ -5,10 +5,11 @@ export type SortKey = 'order' | 'episode' | 'part' | 'contributor' | 'who' | 'ti
 
 export interface GroupFilter {
   untypedOnly?: boolean;
-  /** A move whose resolved kind type differs from its slot. Untyped moves never mismatch. */
+  /** A move whose resolved kind or category type differs from its slot. Untyped moves never mismatch. */
   mismatchOnly?: boolean;
   kindId?: string;
-  category?: string;
+  /** By id, so two categories with the same label in different types stay distinct. */
+  categoryId?: string;
   status?: 'vetted' | 'not vetted' | 'blank';
   unlinkedOnly?: boolean;
   text?: string;
@@ -68,12 +69,17 @@ function matches(g: ComponentGroup, f: GroupFilter): boolean {
   if (f.untypedOnly && g.moves.untyped.length === 0) return false;
   if (f.mismatchOnly) {
     const bad = (['question', 'other'] as const).some((slot) =>
-      g.moves[slot].some((m) => m.kind !== undefined && m.kind.type !== slot),
+      g.moves[slot].some(
+        (m) =>
+          (m.kind !== undefined && m.kind.type !== slot) ||
+          // A missing category's type means nothing (resolveCategory defaults it).
+          (m.category !== undefined && !m.category.missing && m.category.type !== slot),
+      ),
     );
     if (!bad) return false;
   }
   if (f.kindId !== undefined && !moves.some((m) => m.kind?.id === f.kindId)) return false;
-  if (f.category !== undefined && !moves.some((m) => m.kind?.category === f.category)) return false;
+  if (f.categoryId !== undefined && !moves.some((m) => m.category?.id === f.categoryId)) return false;
   if (f.status !== undefined) {
     const s = g.episode.status;
     if (f.status === 'blank' ? s !== undefined : s !== f.status) return false;

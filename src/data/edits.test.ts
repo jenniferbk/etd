@@ -18,8 +18,53 @@ describe('editsToOps', () => {
       { kind: 'moveKind', moveId: 'm1', kindId: 'k1' },
     ];
     expect(editsToOps(edits, d)).toEqual([
-      { t: 'patch', c: 'elements', id: 'm1', fields: { supportType: 'question', subtype: null } },
+      { t: 'patch', c: 'elements', id: 'm1', fields: { supportType: 'question', subtype: null, category: null } },
       { t: 'patch', c: 'elements', id: 'm1', fields: { subtype: 'k1' } },
+    ]);
+  });
+
+  it('moveType clears category', () => {
+    const d = doc([mv('m1', 'question', { category: 'c1', subtype: 'k1' })]);
+    expect(editsToOps([{ kind: 'moveType', moveId: 'm1', supportType: 'other' }], d)).toEqual([
+      { t: 'patch', c: 'elements', id: 'm1', fields: { supportType: 'other', subtype: null, category: null } },
+    ]);
+  });
+
+  it('moveCategory with clearKind patches both', () => {
+    const d = doc([mv('m1', 'question', { category: 'c1', subtype: 'k1' })]);
+    expect(editsToOps([{ kind: 'moveCategory', moveId: 'm1', categoryId: 'c2', clearKind: true }], d)).toEqual([
+      { t: 'patch', c: 'elements', id: 'm1', fields: { category: 'c2', subtype: null } },
+    ]);
+    expect(editsToOps([{ kind: 'moveCategory', moveId: 'm1', categoryId: null, clearKind: false }], d)).toEqual([
+      { t: 'patch', c: 'elements', id: 'm1', fields: { category: null } },
+    ]);
+  });
+
+  it('moveCategory on an action move gives no op', () => {
+    const d = doc([mv('m1', 'action')]);
+    expect(editsToOps([{ kind: 'moveCategory', moveId: 'm1', categoryId: 'c1', clearKind: false }], d)).toEqual([]);
+    expect(editsToOps([{ kind: 'moveCategory', moveId: 'gone', categoryId: 'c1', clearKind: false }], d)).toEqual([]);
+  });
+
+  it('moveKind with categoryId patches category', () => {
+    const d = doc([mv('m1', 'other')]);
+    expect(editsToOps([{ kind: 'moveKind', moveId: 'm1', kindId: 'k2', categoryId: 'c2' }], d)).toEqual([
+      { t: 'patch', c: 'elements', id: 'm1', fields: { subtype: 'k2', category: 'c2' } },
+    ]);
+    expect(editsToOps([{ kind: 'moveKind', moveId: 'm1', kindId: 'k2', categoryId: null }], d)).toEqual([
+      { t: 'patch', c: 'elements', id: 'm1', fields: { subtype: 'k2', category: null } },
+    ]);
+  });
+
+  it('untyped Type then Category in one batch lands category-only', () => {
+    const d = doc([mv('m1', 'action')]);
+    const edits: CellEdit[] = [
+      { kind: 'moveType', moveId: 'm1', supportType: 'question' },
+      { kind: 'moveCategory', moveId: 'm1', categoryId: 'c1', clearKind: false },
+    ];
+    expect(editsToOps(edits, d)).toEqual([
+      { t: 'patch', c: 'elements', id: 'm1', fields: { supportType: 'question', subtype: null, category: null } },
+      { t: 'patch', c: 'elements', id: 'm1', fields: { category: 'c1' } },
     ]);
   });
 

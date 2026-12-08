@@ -1,11 +1,15 @@
 import { describe, it, expect } from 'vitest';
 import { sortGroups, filterGroups } from './groupView';
-import type { ComponentCell, ComponentGroup, MoveCell, ResolvedKind } from './types';
+import type { ComponentCell, ComponentGroup, MoveCell, ResolvedCategory, ResolvedKind } from './types';
 
 const kind = (id: string, type: 'question' | 'other', category = 'cat'): ResolvedKind =>
   ({ id, label: id, category, categoryId: `${type}:${category}`, type, retired: false, missing: false });
-const mc = (id: string, supportType: MoveCell['supportType'], k?: ResolvedKind, content = `move ${id}`): MoveCell =>
-  ({ id, text: content, content, time: '', by: 't', supportType, ...(k ? { kind: k } : {}) });
+const cat = (id: string, type: 'question' | 'other', label = id, missing = false): ResolvedCategory =>
+  ({ id, label, type, retired: false, missing });
+const mc = (
+  id: string, supportType: MoveCell['supportType'], k?: ResolvedKind, content = `move ${id}`, c?: ResolvedCategory,
+): MoveCell =>
+  ({ id, text: content, content, time: '', by: 't', supportType, ...(k ? { kind: k } : {}), ...(c ? { category: c } : {}) });
 const cell = (id: string, o: Partial<ComponentCell> = {}): ComponentCell => ({
   id, part: 'C', argumentType: 'claim', contributor: 'student', content: `content ${id}`,
   who: '', time: '', qualifier: '', links: '', note: '', ...o,
@@ -68,8 +72,24 @@ describe('filterGroups', () => {
     expect(out[0].moves.question).toHaveLength(2);
   });
 
-  it('by category', () => {
-    expect(filterGroups(all, { category: 'probing' })).toEqual([g1]);
+  it('categoryId filter keeps groups with a move in that category', () => {
+    // Same label in two types: the ids keep them apart.
+    const a = grp('a', 0, cell('a'), { question: [mc('m1', 'question', undefined, 'x', cat('q-press', 'question', 'Press'))] });
+    const b = grp('b', 1, cell('b'), {
+      other: [mc('m2', 'other', undefined, 'y'), mc('m3', 'other', undefined, 'z', cat('o-press', 'other', 'Press'))],
+    });
+    const c = grp('c', 2, null, { untyped: [mc('m4', 'action')] });
+    expect(filterGroups([a, b, c], { categoryId: 'q-press' })).toEqual([a]);
+    const out = filterGroups([a, b, c], { categoryId: 'o-press' });
+    expect(out).toEqual([b]);
+    expect(out[0].moves.other).toHaveLength(2);
+  });
+
+  it('mismatchOnly also flags a category of the other type, but not a missing one', () => {
+    const bad = grp('bad', 0, cell('a'), { question: [mc('m1', 'question', undefined, 'x', cat('o1', 'other'))] });
+    const gone = grp('gone', 1, cell('b'), { question: [mc('m2', 'question', undefined, 'y', cat('zz', 'other', 'zz', true))] });
+    const fine = grp('fine', 2, cell('c'), { other: [mc('m3', 'other', undefined, 'z', cat('o1', 'other'))] });
+    expect(filterGroups([bad, gone, fine], { mismatchOnly: true })).toEqual([bad]);
   });
 
   it('untypedOnly keeps groups with an untyped move', () => {

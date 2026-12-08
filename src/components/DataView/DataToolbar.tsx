@@ -64,7 +64,9 @@ export function DataToolbar({
   const kinds = (codebook?.kinds ?? [])
     .filter((k) => k.mergedInto === undefined)
     .sort((a, b) => (a.type === b.type ? a.position - b.position : a.type === 'question' ? -1 : 1));
-  const categories = [...new Set(kinds.map((k) => k.category))].sort((a, b) => a.localeCompare(b));
+  // By id and labelled with the type, so same-named categories of the two types stay apart.
+  const categories = [...(codebook?.categories ?? [])]
+    .sort((a, b) => (a.type === b.type ? a.position - b.position : a.type === 'question' ? -1 : 1));
 
   return (
     <div className="flex flex-col gap-2 border-b border-[var(--border)] bg-[var(--chrome-bg)] px-4! py-2!">
@@ -146,12 +148,16 @@ export function DataToolbar({
         <select
           aria-label="Filter by category"
           className={`${selectClass} max-w-48`}
-          value={filter.category ?? ''}
-          onChange={(e) => set('category', e.target.value || undefined)}
+          value={filter.categoryId ?? ''}
+          onChange={(e) => set('categoryId', e.target.value || undefined)}
           disabled={!codebook}
         >
           <option value="">Category: any</option>
-          {categories.map((c) => <option key={c} value={c}>{c}</option>)}
+          {categories.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.label} ({c.type === 'question' ? 'Question' : 'Other'}){c.status === 'retired' ? ' (retired)' : ''}
+            </option>
+          ))}
         </select>
         <Check checked={!!filter.untypedOnly} onChange={(v) => set('untypedOnly', v || undefined)}>Has an untyped move</Check>
         <Check checked={!!filter.mismatchOnly} onChange={(v) => set('mismatchOnly', v || undefined)}>Type mismatch</Check>

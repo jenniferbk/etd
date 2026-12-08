@@ -2,7 +2,7 @@
 // widths and gray repeats follow the approved sample workbook.
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { DATA_COLUMNS, type DataColumn, type DataColumnGroup } from '../../data/columns';
-import { activeKinds } from '../../data/codebook';
+import { categoryChoices, hasCategories, kindChoices, nextCode, vocabularyFromCodebook, type MoveCode, type Vocabulary } from '../../data/vocabulary';
 import { clipCommit, moveContentCommit, type CommitVia } from '../../data/cellCommit';
 import type { CellEdit } from '../../data/edits';
 import type { Codebook, DataColumnKey, DataRow, MoveCell, MoveSlot } from '../../data/types';
@@ -75,10 +75,13 @@ type Spec =
 
 interface Ctx {
   codebook: Codebook | null;
+  /** The codebook as picker choices; empty while the codebook loads. */
+  vocab: Vocabulary;
   pendingType: 'question' | 'other' | undefined;
   edit: (diagramKey: string, edits: CellEdit[]) => void;
   setPending: (moveId: string, type: 'question' | 'other' | null) => void;
-  editKind: (key: string) => void;
+  /** Opens the editor in another column of the same row (Type → Category or Kind). */
+  editCell: (key: string, col: DataColumnKey) => void;
   open: (diagramId: number | null, id: string) => void;
   speaker: (diagramKey: string, elementId: string) => string;
 }
@@ -101,16 +104,29 @@ function kindNode(m: MoveCell, slot: MoveSlot): { node: ReactNode; title?: strin
   return { node: k.label };
 }
 
-function kindOptions(cb: Codebook | null, type: 'question' | 'other', current?: MoveCell['kind']): SelectOption[] {
-  const opts: SelectOption[] = [{ value: '', label: '—' }];
-  const active = cb ? activeKinds(cb, type) : [];
-  for (const k of active) opts.push({ value: k.id, label: k.label });
-  if (current && !active.some((k) => k.id === current.id)) {
-    const why = current.missing ? 'not in codebook' : current.type !== type ? 'type mismatch' : 'retired';
-    opts.push({ value: current.id, label: `${current.label} (${why})` });
+function categoryNode(m: MoveCell, slot: MoveSlot): { node: ReactNode; title?: string } {
+  const c = m.category;
+  if (!c) return { node: '' };
+  // Missing first: a missing category's type is a placeholder.
+  if (c.missing) return { node: <span style={{ color: MISSING_RED }}>? not in codebook</span>, title: `Category ${c.id} is not in the codebook` };
+  if (slot !== 'untyped' && c.type !== slot) {
+    return {
+      node: <span style={{ color: MISMATCH_AMBER }}>⚠ {c.label}</span>,
+      title: `type mismatch: the codebook lists this as a ${c.type === 'question' ? 'Question' : 'Other'} category`,
+    };
   }
-  return opts;
+  if (c.retired) return { node: <>{c.label} {muted('(retired)')}</>, title: 'Retired category' };
+  return { node: c.label };
 }
+
+/** A typed move's current code, with the category it shows (the kind's when it has one). */
+const moveCode = (m: MoveCell, slot: 'question' | 'other'): MoveCode => ({
+  supportType: slot,
+  ...(m.category ? { category: m.category.id } : {}),
+  ...(m.kind ? { subtype: m.kind.id } : {}),
+});
+
+const EMPTY_VOCAB: Vocabulary = { categories: [], kinds: [] };
 
 function moveSpecs(key: DataColumnKey, row: DataRow, ctx: Ctx): Spec | null {
   const slot: MoveSlot | null = key.startsWith('untyped_') ? 'untyped' : key.startsWith('question_') ? 'question' : key.startsWith('other_') ? 'other' : null;
@@ -147,10 +163,46 @@ function moveSpecs(key: DataColumnKey, row: DataRow, ctx: Ctx): Spec | null {
         commit: (v) => {
           if (v === 'question' || v === 'other') {
             ctx.setPending(m.id, v);
-            ctx.editKind(rowKey(row));
+            ctx.editCell(rowKey(row), hasCategories(ctx.vocab, v) ? 'untyped_category' : 'untyped_kind');
           } else {
             ctx.setPending(m.id, null);
           }
+        },
+      };
+    }
+    case 'category': {
+      if (slot === 'untyped') {
+        const pending = ctx.pendingType;
+        if (!pending) return { mode: 'readonly', node: '', title: 'Choose a Type first' };
+        // The move leaves the untyped group as soon as anything is committed.
+        return {
+          mode: 'select', node: muted('choose a category'), value: '',
+          options: categoryChoices(ctx.vocab, pending),
+          commit: (v) => {
+            const edits: CellEdit[] = [{ kind: 'moveType', moveId: m.id, supportType: pending }];
+            if (v) edits.push({ kind: 'moveCategory', moveId: m.id, categoryId: v, clearKind: false });
+            ctx.setPending(m.id, null);
+            ctx.edit(dk, edits);
+          },
+          dismiss: (reason) => {
+            ctx.setPending(m.id, null);
+            if (reason === 'blur') ctx.edit(dk, [{ kind: 'moveType', moveId: m.id, supportType: pending }]);
+          },
+        };
+      }
+      const { node, title } = categoryNode(m, slot);
+      if (!ctx.codebook) return { mode: 'readonly', node, title: 'Loading the codebook…' };
+      const cur = moveCode(m, slot);
+      return {
+        mode: 'select', node, title, value: cur.category ?? '',
+        options: categoryChoices(ctx.vocab, slot, cur.category),
+        commit: (v) => {
+          if (v === (cur.category ?? '')) return;
+          const next = nextCode(cur, { category: v || null }, ctx.vocab);
+          ctx.edit(dk, [{
+            kind: 'moveCategory', moveId: m.id, categoryId: next.category ?? null,
+            clearKind: cur.subtype !== undefined && next.subtype === undefined,
+          }]);
         },
       };
     }
@@ -160,31 +212,37 @@ function moveSpecs(key: DataColumnKey, row: DataRow, ctx: Ctx): Spec | null {
         if (!pending) return { mode: 'readonly', node: '', title: 'Choose a Type first' };
         const sendType = (kindId: string | null) => {
           const edits: CellEdit[] = [{ kind: 'moveType', moveId: m.id, supportType: pending }];
-          if (kindId) edits.push({ kind: 'moveKind', moveId: m.id, kindId });
+          if (kindId) {
+            const next = nextCode({ supportType: pending }, { kind: kindId }, ctx.vocab);
+            edits.push({ kind: 'moveKind', moveId: m.id, kindId, categoryId: next.category ?? null });
+          }
           ctx.setPending(m.id, null);
           ctx.edit(dk, edits);
         };
         return {
           mode: 'select', node: muted('choose a kind'), value: '',
-          options: kindOptions(ctx.codebook, pending),
+          options: kindChoices(ctx.vocab, pending, undefined),
           commit: (v) => sendType(v || null),
           dismiss: (reason) => (reason === 'blur' ? sendType(null) : ctx.setPending(m.id, null)),
         };
       }
       const { node, title } = kindNode(m, slot);
       if (!ctx.codebook) return { mode: 'readonly', node, title: 'Loading the codebook…' };
-      const cur = m.kind?.id ?? '';
+      const cur = moveCode(m, slot);
+      // Narrow to the move's category only when it is a live choice for this
+      // slot; a missing or wrong-type category lists every kind, so picking
+      // one also repairs the category.
+      const c = m.category;
+      const within = c && !c.missing && c.type === slot ? c.id : undefined;
       return {
-        mode: 'select', node, title, value: cur,
-        options: kindOptions(ctx.codebook, slot, m.kind),
-        commit: (v) => { if (v !== cur) ctx.edit(dk, [{ kind: 'moveKind', moveId: m.id, kindId: v || null }]); },
+        mode: 'select', node, title, value: cur.subtype ?? '',
+        options: kindChoices(ctx.vocab, slot, within, cur.subtype),
+        commit: (v) => {
+          if (v === (cur.subtype ?? '')) return;
+          const next = nextCode(cur, { kind: v || null }, ctx.vocab);
+          ctx.edit(dk, [{ kind: 'moveKind', moveId: m.id, kindId: v || null, categoryId: next.category ?? null }]);
+        },
       };
-    }
-    case 'category': {
-      const k = m.kind;
-      if (!k) return { mode: 'readonly', node: '' };
-      if (k.missing) return { mode: 'readonly', node: <span style={{ color: MISSING_RED }}>? not in codebook</span> };
-      return { mode: 'readonly', node: k.category };
     }
   }
   return null;
@@ -287,7 +345,8 @@ interface RowProps {
   editingCol: DataColumnKey | null;
   pendingType: 'question' | 'other' | undefined;
   codebook: Codebook | null;
-  actions: Omit<Ctx, 'codebook' | 'pendingType'> & {
+  vocab: Vocabulary;
+  actions: Omit<Ctx, 'codebook' | 'vocab' | 'pendingType'> & {
     startEdit: (key: string, col: DataColumnKey) => void;
     /** Closes the editor; `refocus` returns keyboard focus to the cell. */
     stopEdit: (key: string, col: DataColumnKey, refocus: boolean) => void;
@@ -317,8 +376,8 @@ function rowAt(offsets: number[], y: number): number {
   return Math.max(0, lo);
 }
 
-const GridRow = memo(function GridRow({ row, seq, editingCol, pendingType, codebook, actions }: RowProps) {
-  const ctx: Ctx = { ...actions, codebook, pendingType };
+const GridRow = memo(function GridRow({ row, seq, editingCol, pendingType, codebook, vocab, actions }: RowProps) {
+  const ctx: Ctx = { ...actions, codebook, vocab, pendingType };
   const key = rowKey(row);
   const continuation = !row.firstOfGroup;
   const rule = row.firstOfEpisode ? RULE_EPISODE : row.firstOfGroup ? RULE_GROUP : RULE_ROW;
@@ -436,6 +495,8 @@ export function DataGrid({ rows, seqs, codebook, onEdit, onOpen, speaker }: Data
     return () => ro.disconnect();
   }, []);
 
+  const vocab = useMemo(() => (codebook ? vocabularyFromCodebook(codebook) : EMPTY_VOCAB), [codebook]);
+
   const indexByKey = useMemo(() => new Map(rows.map((r, i) => [rowKey(r), i])), [rows]);
 
   const offsets = useMemo(() => {
@@ -492,15 +553,15 @@ export function DataGrid({ rows, seqs, codebook, onEdit, onOpen, speaker }: Data
       open: onOpen,
       speaker,
       setPending,
-      editKind: (key) => setEditing({ key, col: 'untyped_kind' }),
+      editCell: (key, col) => setEditing({ key, col }),
       startEdit: (key, col) => setEditing({ key, col }),
       stopEdit: (key, col, refocus) => {
-        // Only close the editor that asked; a Type pick may already have opened Kind.
+        // Only close the editor that asked; a Type pick may already have opened Category.
         setEditing((cur) => (cur && cur.key === key && cur.col === col ? null : cur));
         if (!refocus) return;
         requestAnimationFrame(() => {
           const active = document.activeElement;
-          // Another editor took focus (Type → Kind); leave it there.
+          // Another editor took focus (Type → Category); leave it there.
           if (active && scroller.current?.contains(active) && active.matches('input, textarea, select')) return;
           scroller.current
             ?.querySelector<HTMLElement>(`td[data-cell="${CSS.escape(`${key}|${col}`)}"]`)
@@ -554,6 +615,7 @@ export function DataGrid({ rows, seqs, codebook, onEdit, onOpen, speaker }: Data
       editingCol={editRow === i ? editing!.col : null}
       pendingType={rows[i].untyped ? pending[rows[i].untyped!.id] : undefined}
       codebook={codebook}
+      vocab={vocab}
       actions={actions}
     />
   );

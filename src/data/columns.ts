@@ -23,7 +23,8 @@ const c = (
 const R = { repeats: true } as const;
 const H = { hidden: true } as const;
 
-/** One definition of column order, headers, groups and widths for the grid and the export (spec 3.1, A..AA, then hidden IDs). */
+/** One definition of column order, headers, groups and widths for the grid and the export (spec 3.1, A..AA, then hidden IDs).
+ *  In every move group Category comes before Kind (coding-rounds spec §4.2). */
 export const DATA_COLUMNS: readonly DataColumn[] = [
   c('seq', '#', '', 5),
   c('episode', 'Episode', 'Episode', 22, R),
@@ -40,16 +41,16 @@ export const DATA_COLUMNS: readonly DataColumn[] = [
   c('untyped_move', 'Move', 'First pass (untyped)', 34),
   c('untyped_by', 'By', 'First pass (untyped)', 12),
   c('untyped_type', 'Type', 'First pass (untyped)', 10),
-  c('untyped_kind', 'Kind', 'First pass (untyped)', 16),
   c('untyped_category', 'Category', 'First pass (untyped)', 18),
+  c('untyped_kind', 'Kind', 'First pass (untyped)', 16),
   c('question_move', 'Question', 'Question', 34),
   c('question_by', 'By', 'Question', 12),
-  c('question_kind', 'Kind', 'Question', 16),
   c('question_category', 'Category', 'Question', 18),
+  c('question_kind', 'Kind', 'Question', 16),
   c('other_move', 'Other', 'Other', 34),
   c('other_by', 'By', 'Other', 12),
-  c('other_kind', 'Kind', 'Other', 16),
   c('other_category', 'Category', 'Other', 18),
+  c('other_kind', 'Kind', 'Other', 16),
   c('links', 'Links to', '', 18, R),
   c('note', 'Note', '', 24, R),
   c('component_id', 'component_id', 'IDs', 10, H),
