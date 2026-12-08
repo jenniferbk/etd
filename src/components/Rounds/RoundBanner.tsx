@@ -2,13 +2,17 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight, Lock, LockOpen, PencilLine, Users } from 'lucide-react';
 import { friendlyError } from '../../api/friendlyError';
 import {
-  listRounds, relockDiagram, startReview, submitDiagram, unlockDiagram, unsubmitDiagram, type RoundContext,
+  finalizeDiagram, getReview, listRounds, relockDiagram, startReview, submitDiagram, unlockDiagram, unsubmitDiagram,
+  type FinalCode, type RoundContext,
 } from '../../api/rounds';
 import { focusElement } from '../../data/focusElement';
-import { reviewSummary } from '../../rounds/agreement';
+import type { LiveDoc } from '../../live/ops';
+import { reviewMoves, reviewSummary } from '../../rounds/agreement';
 import { uncodedList, uncodedMoves } from '../../rounds/coding';
 import { flushCoding, hasUnsavedCodes, useCodingStore, type CodingSaveState } from '../../rounds/codingSync';
+import { finalCodes } from '../../rounds/finalize';
 import { useCloudStore } from '../../store/cloudStore';
+import { useCodebookStore } from '../../store/codebookStore';
 import { confirmAsync } from '../../store/confirmStore';
 import { useDiagramStore } from '../../store';
 import { useDiagramMode, useOpenRoundContext, useRoundStore } from '../../store/roundStore';
@@ -16,7 +20,7 @@ import { useToastStore } from '../../store/toastStore';
 import { theme } from '../../utils/theme';
 import { openLibraryDiagram } from '../Workspace/openLibraryDiagram';
 import { disagreementOrder, stepDisagreement } from './reviewRows';
-import { startReviewMessage, uncodedSubmitMessage, unsubmittedNames } from './roundLabels';
+import { finalizeMessage, startReviewMessage, uncodedSubmitMessage, unsubmittedNames } from './roundLabels';
 import { useCanvasReview } from './useCanvasReview';
 
 const buttonClass =
@@ -47,10 +51,14 @@ export function RoundBanner() {
   }
 
   if (mode === 'review') {
+    // The open review, unless a finalized one was opened from the round page.
+    const open = current?.state === 'review' && (viewReviewRoundId === null || viewReviewRoundId === current.roundId)
+      ? current
+      : null;
     const finalized = context?.lastFinalized;
-    const roundName = current?.roundName
+    const roundName = open?.roundName
       ?? (finalized && finalized.roundId === viewReviewRoundId ? finalized.roundName : null);
-    return <ReviewBar roundName={roundName} />;
+    return <ReviewBar roundName={roundName} open={open} diagramId={diagramId} title={title} />;
   }
 
   if (!current) return null;
@@ -150,14 +158,60 @@ export function RoundBanner() {
   );
 }
 
-/** The review's banner: the summary, and on the diagram Prev / Next, which
- *  pan to each disagreement in reading order (the table has its own). */
-function ReviewBar({ roundName }: { roundName: string | null }) {
+/** Each move's final code, from a freshly fetched review (another tab may
+ *  have changed a pick since this one's last refresh). */
+async function freshFinalCodes(roundId: number, diagramId: number): Promise<{ codes: FinalCode[]; uncoded: number }> {
+  const review = await getReview(roundId, diagramId);
+  const groupId = useCloudStore.getState().groupId;
+  const codebook = groupId === null ? null : (useCodebookStore.getState().byGroup[groupId] ?? null);
+  // reviewMoves reads only the elements: the master's, on the canvas in review.
+  const doc = { name: '', elements: useDiagramStore.getState().elements, connections: [], notes: [] } as unknown as LiveDoc;
+  return finalCodes(reviewMoves(review, doc, codebook));
+}
+
+/** The review's banner: the summary; on the diagram Prev / Next, which pan
+ *  to each disagreement in reading order (the table has its own); and, in
+ *  the open review only, Finalize. */
+function ReviewBar({ roundName, open, diagramId, title }: {
+  roundName: string | null;
+  /** The diagram's open review; null for a finalized review (read-only). */
+  open: NonNullable<RoundContext['current']> | null;
+  diagramId: number;
+  title: string;
+}) {
   const review = useCanvasReview();
   const onDiagram = useCloudStore((s) => s.canvasMode) === 'diagram';
   const elements = useDiagramStore((s) => s.elements);
   const order = useMemo(() => (review ? disagreementOrder(review.moves, elements) : []), [review, elements]);
   const summary = review ? reviewSummary(review.moves) : null;
+  const [busy, setBusy] = useState(false);
+  const name = roundName ?? review?.review.roundName ?? null;
+
+  // Spec §3.7: never blocked by uncoded moves; the confirmation says how many.
+  const handleFinalize = async () => {
+    if (!open) return;
+    setBusy(true);
+    try {
+      const { codes, uncoded } = await freshFinalCodes(open.roundId, diagramId);
+      const ok = await confirmAsync({
+        title: 'Finalize',
+        message: finalizeMessage(title, open.roundName, uncoded),
+        confirmLabel: 'Finalize',
+      });
+      if (!ok) return;
+      await finalizeDiagram(open.roundId, diagramId, codes);
+      useToastStore.getState().addToast('info', `Finalized ${title}.`);
+    } catch (err) {
+      useToastStore.getState().addToast('error', friendlyError(err));
+    } finally {
+      setBusy(false);
+    }
+    // The server also pushes a 'round' event; reloading here switches this
+    // tab to the unlocked master even while its live session reconnects.
+    await useRoundStore.getState().loadContext(diagramId).catch(() => undefined);
+    const groupId = useCloudStore.getState().groupId;
+    if (groupId !== null) await useRoundStore.getState().refreshMyCoding(groupId).catch(() => undefined);
+  };
 
   const step = (dir: 1 | -1) => {
     const { selectedIds } = useDiagramStore.getState();
@@ -165,7 +219,7 @@ function ReviewBar({ roundName }: { roundName: string | null }) {
     if (id) focusElement(id);
   };
 
-  const parts = [roundName ? `Review for "${roundName}".` : 'Review.'];
+  const parts = [name ? `Review for "${name}".` : 'Review.'];
   if (summary) {
     parts.push(`${summary.agree} agree · ${summary.disagree} disagree · ${summary.settled} of ${summary.disagree} settled`);
     if (review?.finalized) parts.push('Finalized (read-only).');
@@ -197,6 +251,11 @@ function ReviewBar({ roundName }: { roundName: string | null }) {
             Next <ChevronRight size={14} aria-hidden />
           </button>
         </>
+      )}
+      {open && (
+        <button onClick={() => void handleFinalize()} disabled={busy} className={buttonClass} style={secondaryStyle}>
+          Finalize
+        </button>
       )}
     </Bar>
   );

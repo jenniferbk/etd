@@ -19,7 +19,7 @@ vi.mock('../../utils/textMeasure', () => ({
 import { canReuseOpenDiagram, openLibraryDiagram } from './openLibraryDiagram';
 import { useCloudStore } from '../../store/cloudStore';
 import { useDiagramStore } from '../../store';
-import { useRoundStore } from '../../store/roundStore';
+import { getOpenDiagramMode, useRoundStore } from '../../store/roundStore';
 import { useCodingStore } from '../../rounds/codingSync';
 
 const DIAGRAM = 7;
@@ -64,6 +64,13 @@ describe('canReuseOpenDiagram', () => {
     reply = () => json({ current: null, lastFinalized: null, currentVersionId: 1 });
     expect(await canReuseOpenDiagram(DIAGRAM)).toBe(true);
     expect(roundCalls).toBe(1);
+  });
+
+  it('refuses while a finalized review is being viewed, so the open goes back to the master', async () => {
+    reply = () => json({ current: null, lastFinalized: null, currentVersionId: 1 });
+    useRoundStore.setState({ viewReviewRoundId: 5 });
+    expect(await canReuseOpenDiagram(DIAGRAM)).toBe(false);
+    useRoundStore.setState({ viewReviewRoundId: null });
   });
 
   it('refuses when the context cannot be loaded', async () => {
@@ -174,5 +181,65 @@ describe('openLibraryDiagram for an assigned coder', () => {
     expect(after.viewMaster).toBe(true);
     expect(useDiagramStore.getState().elements).toBe(elementsBefore);
     expect(useCloudStore.getState().diagramId).toBe(DIAGRAM);
+  });
+});
+
+// "View review" on the round page: setViewReview(round), then open the
+// diagram. That open keeps the round (the review loads read-only); any other
+// open goes back to the master.
+describe('openLibraryDiagram and a finalized review', () => {
+  const FINALIZED = {
+    current: null, lastFinalized: { roundId: 5, roundName: 'Week 1', finalizedAt: '2026-12-08 10:00:00' }, currentVersionId: 2,
+  };
+  const SNAPSHOT = { name: 'Episode 4', elements: [], connections: [], notes: [] };
+  let diagramFails = false;
+
+  beforeEach(() => {
+    diagramFails = false;
+    useCloudStore.getState().clearCloudTarget();
+    useRoundStore.setState({ context: null, diagramId: null, viewMaster: false, viewReviewRoundId: null });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith(`/diagrams/${DIAGRAM}/round`)) return json(FINALIZED);
+      if (url.endsWith(`/api/diagrams/${DIAGRAM}`)) {
+        return diagramFails
+          ? json({ error: 'boom' }, 500)
+          : json({ id: DIAGRAM, groupId: 1, title: 'Episode 4', currentVersionId: 2, snapshot: SNAPSHOT });
+      }
+      return json({});
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    useCloudStore.getState().clearCloudTarget();
+  });
+
+  it('View review opens the diagram on that round\'s review', async () => {
+    useRoundStore.getState().setViewReview(5);
+    expect(await openLibraryDiagram(DIAGRAM)).toBe(true);
+    expect(useRoundStore.getState().viewReviewRoundId).toBe(5);
+    expect(getOpenDiagramMode()).toBe('review');
+  });
+
+  it('any other open goes back to the master', async () => {
+    useRoundStore.getState().setViewReview(5);
+    await openLibraryDiagram(DIAGRAM);
+    expect(await openLibraryDiagram(DIAGRAM)).toBe(true);
+    expect(useRoundStore.getState().viewReviewRoundId).toBeNull();
+    expect(getOpenDiagramMode()).toBe('master');
+  });
+
+  it('a View review whose open fails leaves the review choice as it was', async () => {
+    await openLibraryDiagram(DIAGRAM);
+    diagramFails = true;
+    useRoundStore.getState().setViewReview(5);
+    expect(await openLibraryDiagram(DIAGRAM)).toBe(false);
+    expect(useRoundStore.getState().viewReviewRoundId).toBeNull();
+    expect(getOpenDiagramMode()).toBe('master');
+    // And the next open is an ordinary one.
+    diagramFails = false;
+    expect(await openLibraryDiagram(DIAGRAM)).toBe(true);
+    expect(useRoundStore.getState().viewReviewRoundId).toBeNull();
   });
 });

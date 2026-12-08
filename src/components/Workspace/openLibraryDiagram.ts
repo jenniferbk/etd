@@ -9,7 +9,7 @@ import { settleCoding, useCodingStore } from '../../rounds/codingSync';
 import { modeFor } from '../../rounds/modes';
 import { useCloudStore } from '../../store/cloudStore';
 import { useDiagramStore } from '../../store';
-import { useRoundStore } from '../../store/roundStore';
+import { takeViewReview, useRoundStore } from '../../store/roundStore';
 import { useToastStore } from '../../store/toastStore';
 import type { AnalyticNote, Connection, DiagramElement, EpisodeFields, StyleConfig, Transcript } from '../../types';
 
@@ -22,10 +22,15 @@ export const isOpeningDiagram = (): boolean => opening > 0;
 /** Load a library diagram onto the canvas and switch to it. Every way of
  *  opening a library diagram comes through here, so an assigned coder always
  *  lands in their coding copy (spec §3.5). `viewMaster` opens a coder's
- *  diagram on the master instead ("View master"). Resolves false (after a
- *  toast, or when the user chose to stay) when it wasn't opened. */
+ *  diagram on the master instead ("View master"). A finalized review chosen
+ *  with setViewReview just before ("View review") opens read-only; any other
+ *  open shows the master. Resolves false (after a toast, or when the user
+ *  chose to stay) when it wasn't opened. */
 export async function openLibraryDiagram(id: number, opts: { viewMaster?: boolean } = {}): Promise<boolean> {
   opening += 1;
+  const viewReview = takeViewReview();
+  const viewReviewRoundId = viewReview.keep ? useRoundStore.getState().viewReviewRoundId : null;
+  let landed = false;
   try {
     // A coding copy on the canvas sends its pending codes first.
     if (!(await settleCoding())) return false;
@@ -53,6 +58,7 @@ export async function openLibraryDiagram(id: number, opts: { viewMaster?: boolea
     let coding: RoundContext['current'] = null;
     try {
       rounds.setViewMaster(opts.viewMaster ?? false);
+      useRoundStore.setState({ viewReviewRoundId });
       context = await rounds.loadContext(id);
       const after = useRoundStore.getState();
       coding = modeFor(context, after.viewMaster, after.viewReviewRoundId) === 'coding' ? context!.current! : null;
@@ -73,6 +79,7 @@ export async function openLibraryDiagram(id: number, opts: { viewMaster?: boolea
       else if (now.diagramId === id && now.context === context) useRoundStore.setState(prev);
       throw err;
     }
+    landed = true;
     // From here to setCloudTarget nothing awaits, so the canvas never shows
     // one diagram under another's mode.
     useCodingStore.getState().stop();
@@ -107,6 +114,11 @@ export async function openLibraryDiagram(id: number, opts: { viewMaster?: boolea
     useToastStore.getState().addToast('error', friendlyError(err));
     return false;
   } finally {
+    // A diagram that never reached the canvas leaves the review choice as it
+    // was, unless a later open has changed it since.
+    if (!landed && useRoundStore.getState().viewReviewRoundId === viewReviewRoundId) {
+      useRoundStore.setState({ viewReviewRoundId: viewReview.previous });
+    }
     opening -= 1;
   }
 }
@@ -120,6 +132,8 @@ export async function openLibraryDiagram(id: number, opts: { viewMaster?: boolea
 export async function canReuseOpenDiagram(id: number): Promise<boolean> {
   const cloud = useCloudStore.getState();
   if (cloud.diagramId !== id || cloud.preview !== null) return false;
+  // A finalized review on the canvas: opening the diagram shows the master.
+  if (useRoundStore.getState().viewReviewRoundId !== null) return false;
   let context;
   try {
     context = await useRoundStore.getState().loadContext(id);

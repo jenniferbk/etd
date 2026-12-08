@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { RoundDiagram, RoundSummary } from '../../api/rounds';
 import {
-  badgeText, coderStatusLabel, everyoneSubmitted, membersNotInRound, roundCountsLabel,
+  badgeText, coderStatusLabel, everyoneSubmitted, finalizeMessage, membersNotInRound, reopenMessage, roundCountsLabel,
   startReviewMessage, uncodedSubmitMessage, unsubmittedNames,
 } from './roundLabels';
 
@@ -90,6 +90,33 @@ describe('uncodedSubmitMessage', () => {
 
   it('singular', () => {
     expect(uncodedSubmitMessage(1)).toBe('1 responsive move is still uncoded. Submit anyway?');
+  });
+});
+
+describe('finalizeMessage', () => {
+  const base = 'Finalize Episode 4? Consensus codes are written into the diagram as one version '
+    + '("Consensus: Week 1") and the diagram unlocks.';
+
+  it('every coded move has a consensus code', () => {
+    expect(finalizeMessage('Episode 4', 'Week 1', 0)).toBe(base);
+  });
+
+  it('names how many coded moves will be left uncoded', () => {
+    expect(finalizeMessage('Episode 4', 'Week 1', 3)).toBe(
+      `${base}\n\n3 responsive moves have no consensus code and will be left uncoded (Action).`,
+    );
+  });
+
+  it('singular', () => {
+    expect(finalizeMessage('Episode 4', 'Week 1', 1)).toBe(
+      `${base}\n\n1 responsive move has no consensus code and will be left uncoded (Action).`,
+    );
+  });
+});
+
+describe('reopenMessage', () => {
+  it('says the diagram locks again', () => {
+    expect(reopenMessage('Episode 4')).toBe('Reopen review for Episode 4? The diagram locks again until you finalize.');
   });
 });
 

@@ -43,6 +43,21 @@ export function startReviewMessage(title: string, notSubmitted: string[]): strin
   return `Not everyone has submitted (${notSubmitted.join(', ')}). Start review anyway? Their current codes will count and freeze.`;
 }
 
+/** Finalize's confirmation; `uncoded` counts coded moves that end as Action. */
+export function finalizeMessage(title: string, round: string, uncoded: number): string {
+  const message = `Finalize ${title}? Consensus codes are written into the diagram as one version `
+    + `("Consensus: ${round}") and the diagram unlocks.`;
+  if (uncoded === 0) return message;
+  const moves = uncoded === 1
+    ? '1 responsive move has no consensus code'
+    : `${uncoded} responsive moves have no consensus code`;
+  return `${message}\n\n${moves} and will be left uncoded (Action).`;
+}
+
+export function reopenMessage(title: string): string {
+  return `Reopen review for ${title}? The diagram locks again until you finalize.`;
+}
+
 export function uncodedSubmitMessage(uncoded: number): string {
   return uncoded === 1
     ? '1 responsive move is still uncoded. Submit anyway?'

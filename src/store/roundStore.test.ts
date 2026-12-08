@@ -10,7 +10,7 @@ vi.stubGlobal('localStorage', {
 
 import { ApiError } from '../api/client';
 import type { MyCodingItem, RoundContext } from '../api/rounds';
-import { getOpenRoundContext, useRoundStore } from './roundStore';
+import { getOpenDiagramMode, getOpenRoundContext, useRoundStore } from './roundStore';
 import { useCloudStore } from './cloudStore';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -116,5 +116,20 @@ describe('useRoundStore', () => {
     expect(getOpenRoundContext()).toBeNull();
     useCloudStore.getState().setCloudTarget(12, 1, 3);
     expect(getOpenRoundContext()).toBeNull();
+  });
+
+  it('a finalized review being viewed counts only while its diagram is on the canvas', async () => {
+    const finalized: RoundContext = {
+      current: null, lastFinalized: { roundId: 5, roundName: 'Week 1', finalizedAt: '2026-12-08 10:00:00' }, currentVersionId: 11,
+    };
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(json(finalized));
+    await useRoundStore.getState().loadContext(9);
+    useCloudStore.getState().setCloudTarget(9, 1, 11);
+    expect(getOpenDiagramMode()).toBe('master');
+    useRoundStore.getState().setViewReview(5);
+    expect(getOpenDiagramMode()).toBe('review');
+    // A local file (or a new, unsaved diagram) is never shown as a review.
+    useCloudStore.getState().clearCloudTarget();
+    expect(getOpenDiagramMode()).toBe('master');
   });
 });

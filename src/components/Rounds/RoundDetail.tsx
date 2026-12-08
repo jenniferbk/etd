@@ -4,10 +4,11 @@ import { api } from '../../api/client';
 import { friendlyError } from '../../api/friendlyError';
 import {
   addRoundCoder, addRoundDiagram, relockDiagram, removeRoundCoder, removeRoundDiagram, renameRound,
-  roundCandidates, startReview, unlockDiagram,
+  reopenReview, roundCandidates, startReview, unlockDiagram,
   type RoundCandidate, type RoundCoder, type RoundDiagram, type RoundSummary,
 } from '../../api/rounds';
 import type { GroupMember } from '../../api/types';
+import { useRoundStore } from '../../store/roundStore';
 import { useToastStore } from '../../store/toastStore';
 import { confirmAsync } from '../../store/confirmStore';
 import { theme } from '../../utils/theme';
@@ -15,7 +16,8 @@ import { relativeTime } from '../../utils/relativeTime';
 import { openLibraryDiagram } from '../Workspace/openLibraryDiagram';
 import { NameModal } from '../Workspace/NameModal';
 import {
-  STATE_LABELS, coderStatusLabel, everyoneSubmitted, membersNotInRound, startReviewMessage, unsubmittedNames,
+  STATE_LABELS, coderStatusLabel, everyoneSubmitted, membersNotInRound, reopenMessage, startReviewMessage,
+  unsubmittedNames,
 } from './roundLabels';
 
 interface RoundDetailProps {
@@ -93,6 +95,18 @@ export function RoundDetail({ groupId, round, onBack, onChanged }: RoundDetailPr
       confirmLabel: 'Start review',
     });
     if (ok) await run(() => startReview(round.id, d.diagramId));
+  };
+
+  // Spec §3.7: to fix a consensus mistake; finalizing again writes a new version.
+  const handleReopen = async (d: RoundDiagram) => {
+    const ok = await confirmAsync({ title: 'Reopen review', message: reopenMessage(d.title), confirmLabel: 'Reopen' });
+    if (ok) await run(() => reopenReview(round.id, d.diagramId));
+  };
+
+  // A finalized review stays viewable, read-only.
+  const handleViewReview = (d: RoundDiagram) => {
+    useRoundStore.getState().setViewReview(round.id);
+    void openLibraryDiagram(d.diagramId);
   };
 
   const handleRemoveDiagram = async (d: RoundDiagram) => {
@@ -261,6 +275,25 @@ export function RoundDetail({ groupId, round, onBack, onChanged }: RoundDetailPr
                           style={secondaryButtonStyle}
                         >
                           {d.unlockedBy !== null ? 'Relock' : 'Unlock to fix'}
+                        </button>
+                      )}
+                      {d.state === 'finalized' && (
+                        <button
+                          onClick={() => handleViewReview(d)}
+                          className={smallButton}
+                          style={secondaryButtonStyle}
+                        >
+                          View review
+                        </button>
+                      )}
+                      {d.state === 'finalized' && (
+                        <button
+                          onClick={() => void handleReopen(d)}
+                          disabled={busy}
+                          className={smallButton}
+                          style={secondaryButtonStyle}
+                        >
+                          Reopen review
                         </button>
                       )}
                       {isOpen(d) && (
