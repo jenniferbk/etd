@@ -3,7 +3,7 @@ import { DEFAULT_SORT, type SortSpec } from '../components/Workspace/workspaceLi
 
 export type LibrarySaveStatus = 'saved' | 'dirty' | 'saving' | 'notInLibrary' | 'offline';
 export type AppView = 'workspace' | 'canvas';
-export type WorkspaceTab = 'diagrams' | 'people' | 'trash' | 'data' | 'codebook';
+export type WorkspaceTab = 'diagrams' | 'people' | 'trash' | 'data' | 'codebook' | 'rounds' | 'mycoding';
 export type WorkspaceViewMode = 'grid' | 'list';
 export type CanvasMode = 'diagram' | 'data';
 

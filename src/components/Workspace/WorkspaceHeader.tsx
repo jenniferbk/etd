@@ -7,6 +7,8 @@ import { useCloudStore } from '../../store/cloudStore';
 import { theme } from '../../utils/theme';
 import { AccountChip } from './AccountChip';
 import { NewGroupDialog } from './NewGroupDialog';
+import { useRoundStore } from '../../store/roundStore';
+import { badgeText } from '../Rounds/roundLabels';
 
 interface WorkspaceHeaderProps {
   groupName: string;
@@ -19,18 +21,22 @@ const NAV_TABS: { tab: WorkspaceTab; label: string }[] = [
   { tab: 'diagrams', label: 'Diagrams' },
   { tab: 'data', label: 'Data' },
   { tab: 'codebook', label: 'Codebook' },
+  { tab: 'mycoding', label: 'My coding' },
+  { tab: 'rounds', label: 'Rounds' },
   { tab: 'people', label: 'People' },
   { tab: 'trash', label: 'Trash' },
 ];
 
 /** "<group name> Workspace" heading + group switcher (only when the user
- *  belongs to more than one group) + Diagrams/Data/Codebook/People/Trash nav + the account chip,
- *  right-aligned. Site admins additionally see a "New group" affordance next
- *  to the switcher, opening NewGroupDialog. */
+ *  belongs to more than one group) + Diagrams/Data/Codebook/My coding/Rounds/People/Trash nav
+ *  + the account chip, right-aligned. My coding carries a badge with the number of
+ *  diagrams waiting on the user (roundStore.myCodingCount). Site admins additionally
+ *  see a "New group" affordance next to the switcher, opening NewGroupDialog. */
 export function WorkspaceHeader({ groupName, groups, selectedGroupId, onSelectGroup }: WorkspaceHeaderProps) {
   const workspaceTab = useCloudStore((s) => s.workspaceTab);
   const setWorkspaceTab = useCloudStore((s) => s.setWorkspaceTab);
   const isSiteAdmin = useAuthStore((s) => s.user?.isSiteAdmin ?? false);
+  const myCodingCount = useRoundStore((s) => s.myCodingCount);
   const [newGroupOpen, setNewGroupOpen] = useState(false);
 
   return (
@@ -86,11 +92,13 @@ export function WorkspaceHeader({ groupName, groups, selectedGroupId, onSelectGr
         <nav className="flex items-center gap-1 ml-2" aria-label="Workspace section">
           {NAV_TABS.map(({ tab, label }) => {
             const active = workspaceTab === tab;
+            const badge = tab === 'mycoding' && myCodingCount > 0;
             return (
               <button
                 key={tab}
                 onClick={() => setWorkspaceTab(tab)}
                 aria-current={active ? 'page' : undefined}
+                aria-label={badge ? `${label}, ${myCodingCount} to do` : undefined}
                 className="px-3 py-1.5 text-sm font-medium rounded-lg transition-colors duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
                 style={{
                   backgroundColor: active ? theme.sidebar.surfaceActive : 'transparent',
@@ -99,6 +107,17 @@ export function WorkspaceHeader({ groupName, groups, selectedGroupId, onSelectGr
                 }}
               >
                 {label}
+                {badge && (
+                  // Inline, not a corner badge like Chat's: the nav tabs sit
+                  // edge to edge, so a corner badge would cover the next tab.
+                  <span
+                    className="ml-1! align-middle min-w-[18px] h-[18px] rounded-full text-[10px] font-semibold inline-flex items-center justify-center"
+                    style={{ padding: '0 4px', backgroundColor: theme.danger.fg, color: '#FFFFFF' }}
+                    aria-hidden
+                  >
+                    {badgeText(myCodingCount)}
+                  </span>
+                )}
               </button>
             );
           })}

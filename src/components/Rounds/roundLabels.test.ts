@@ -1,0 +1,113 @@
+import { describe, expect, it } from 'vitest';
+import type { RoundDiagram, RoundSummary } from '../../api/rounds';
+import {
+  badgeText, coderStatusLabel, everyoneSubmitted, membersNotInRound, roundCountsLabel,
+  startReviewMessage, uncodedSubmitMessage, unsubmittedNames,
+} from './roundLabels';
+
+const diagram = (over: Partial<RoundDiagram> = {}): RoundDiagram => ({
+  diagramId: 1, title: 'Episode 4', state: 'coding', unlockedBy: null, totalMoves: 31, coders: [], ...over,
+});
+
+const round = (over: Partial<RoundSummary> = {}): RoundSummary => ({
+  id: 7, name: 'Week 1', createdAt: '2026-12-07 10:00:00', createdBy: 'Tester',
+  coders: [
+    { userId: 1, displayName: 'Ana', removed: false },
+    { userId: 2, displayName: 'Ben', removed: false },
+    { userId: 3, displayName: 'Cy', removed: true },
+  ],
+  diagrams: [],
+  ...over,
+});
+
+describe('coderStatusLabel', () => {
+  it('nothing coded → not started', () => {
+    expect(coderStatusLabel({ userId: 1, coded: 0, submitted: false }, 31)).toBe('not started');
+  });
+
+  it('some coded → in progress with the count', () => {
+    expect(coderStatusLabel({ userId: 1, coded: 12, submitted: false }, 31)).toBe('in progress · 12 of 31');
+  });
+
+  it('submitted wins, even with nothing coded', () => {
+    expect(coderStatusLabel({ userId: 1, coded: 31, submitted: true }, 31)).toBe('submitted');
+    expect(coderStatusLabel({ userId: 1, coded: 0, submitted: true }, 31)).toBe('submitted');
+  });
+});
+
+describe('roundCountsLabel', () => {
+  it('counts diagrams still in the round and active coders', () => {
+    const r = round({ diagrams: [diagram(), diagram({ diagramId: 2, state: 'removed' }), diagram({ diagramId: 3, state: 'finalized' })] });
+    expect(roundCountsLabel(r)).toBe('2 diagrams · 2 coders');
+  });
+
+  it('uses the singular for one', () => {
+    const r = round({ coders: [{ userId: 1, displayName: 'Ana', removed: false }], diagrams: [diagram()] });
+    expect(roundCountsLabel(r)).toBe('1 diagram · 1 coder');
+  });
+});
+
+describe('everyoneSubmitted / unsubmittedNames', () => {
+  const r = round();
+
+  it('true only when every coder of the diagram has submitted', () => {
+    expect(everyoneSubmitted(diagram({ coders: [
+      { userId: 1, coded: 31, submitted: true }, { userId: 2, coded: 30, submitted: true },
+    ] }))).toBe(true);
+    expect(everyoneSubmitted(diagram({ coders: [
+      { userId: 1, coded: 31, submitted: true }, { userId: 2, coded: 30, submitted: false },
+    ] }))).toBe(false);
+  });
+
+  it('a diagram with no coders is not "everyone submitted"', () => {
+    expect(everyoneSubmitted(diagram({ coders: [] }))).toBe(false);
+  });
+
+  it('names the coders who have not submitted', () => {
+    const d = diagram({ coders: [
+      { userId: 1, coded: 31, submitted: false }, { userId: 2, coded: 0, submitted: false },
+    ] });
+    expect(unsubmittedNames(d, r)).toEqual(['Ana', 'Ben']);
+  });
+});
+
+describe('startReviewMessage', () => {
+  it('everyone submitted', () => {
+    expect(startReviewMessage('Episode 4', [])).toBe("Start review for Episode 4? Everyone's codes freeze.");
+  });
+
+  it('someone has not submitted', () => {
+    expect(startReviewMessage('Episode 4', ['Ana', 'Ben'])).toBe(
+      'Not everyone has submitted (Ana, Ben). Start review anyway? Their current codes will count and freeze.',
+    );
+  });
+});
+
+describe('uncodedSubmitMessage', () => {
+  it('plural', () => {
+    expect(uncodedSubmitMessage(3)).toBe('3 responsive moves are still uncoded. Submit anyway?');
+  });
+
+  it('singular', () => {
+    expect(uncodedSubmitMessage(1)).toBe('1 responsive move is still uncoded. Submit anyway?');
+  });
+});
+
+describe('badgeText', () => {
+  it('shows the count up to 9, then 9+', () => {
+    expect(badgeText(1)).toBe('1');
+    expect(badgeText(9)).toBe('9');
+    expect(badgeText(10)).toBe('9+');
+  });
+});
+
+describe('membersNotInRound', () => {
+  it('lists members who are not active coders; removed coders can be added back', () => {
+    const members = [
+      { id: 1, email: 'a@example.invalid', displayName: 'Ana', role: 'member' as const },
+      { id: 3, email: 'c@example.invalid', displayName: 'Cy', role: 'member' as const },
+      { id: 4, email: 'd@example.invalid', displayName: 'Dee', role: 'admin' as const },
+    ];
+    expect(membersNotInRound(members, round()).map((m) => m.id)).toEqual([3, 4]);
+  });
+});
