@@ -1,6 +1,6 @@
 import { api } from '../../api/client';
 import { friendlyError } from '../../api/friendlyError';
-import { getMyCodes, type LayerCode } from '../../api/rounds';
+import { getMyCodes, type LayerCode, type RoundContext } from '../../api/rounds';
 import type { CloudDiagram } from '../../api/types';
 import { stopLiveSession } from '../../live/liveSession';
 import type { LiveDoc } from '../../live/ops';
@@ -40,29 +40,39 @@ export async function openLibraryDiagram(id: number, opts: { viewMaster?: boolea
     // and none of the master's codes may appear first. Opening a diagram always
     // starts in its own mode, even for a coder who chose View master before.
     // A context that can't be loaded refuses the open (the catch below toasts).
+    // Until the new document reaches the canvas, any failure (the context, the
+    // coder's codes, stopping the live session) puts the round store back as it
+    // was, so the diagram still on the canvas keeps its own context and mode:
+    // a coder left on the master under a coding banner would have every code
+    // they pick silently dropped.
     const rounds = useRoundStore.getState();
-    const prevViewMaster = rounds.viewMaster;
-    rounds.setViewMaster(opts.viewMaster ?? false);
-    let context;
-    try {
-      context = await rounds.loadContext(id);
-    } catch (err) {
-      useRoundStore.getState().setViewMaster(prevViewMaster);
-      throw err;
-    }
-    const after = useRoundStore.getState();
-    const coding = modeFor(context, after.viewMaster, after.viewReviewRoundId) === 'coding' ? context!.current! : null;
-    // The coding copy: the master with only this coder's codes, and no notes.
+    const prev = { context: rounds.context, diagramId: rounds.diagramId, viewMaster: rounds.viewMaster };
+    let context: RoundContext | null | undefined;
     let codes: LayerCode[] | null = null;
     let doc = snap as unknown as LiveDoc;
-    if (coding) {
-      codes = await getMyCodes(coding.roundId, id);
-      doc = overlayCodes(doc, codes);
+    let coding: RoundContext['current'] = null;
+    try {
+      rounds.setViewMaster(opts.viewMaster ?? false);
+      context = await rounds.loadContext(id);
+      const after = useRoundStore.getState();
+      coding = modeFor(context, after.viewMaster, after.viewReviewRoundId) === 'coding' ? context!.current! : null;
+      // The coding copy: the master with only this coder's codes, and no notes.
+      if (coding) {
+        codes = await getMyCodes(coding.roundId, id);
+        doc = overlayCodes(doc, codes);
+      }
+      // A live session on the canvas stops, and finishes sending its own
+      // edits, before a different document is loaded (switching between the
+      // master and a coding copy of one diagram included).
+      await stopLiveSession();
+    } catch (err) {
+      // Only undo what this open wrote: a later loadContext (another open, a
+      // poll) has the newer word. A failed loadContext wrote only viewMaster.
+      const now = useRoundStore.getState();
+      if (context === undefined) now.setViewMaster(prev.viewMaster);
+      else if (now.diagramId === id && now.context === context) useRoundStore.setState(prev);
+      throw err;
     }
-    // A live session on the canvas stops, and finishes sending its own
-    // edits, before a different document is loaded (switching between the
-    // master and a coding copy of one diagram included).
-    await stopLiveSession();
     // From here to setCloudTarget nothing awaits, so the canvas never shows
     // one diagram under another's mode.
     useCodingStore.getState().stop();
