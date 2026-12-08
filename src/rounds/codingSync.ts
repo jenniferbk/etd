@@ -323,7 +323,7 @@ export async function settleCoding(): Promise<boolean> {
   return confirmAsync({
     title: 'Codes not saved',
     message: signedOut
-      ? "You're signed out, so some of your codes couldn't be saved. Leave anyway? Codes that weren't saved will be lost. To keep them, stay and sign in again."
+      ? "You're signed out, so some of your codes couldn't be saved yet. They'll be saved when you sign in again on this tab. Leave anyway? If someone else opens a diagram here first, those codes will be lost."
       : "Some of your codes couldn't be saved to the server yet. Leave anyway? Codes that weren't saved will be lost.",
     confirmLabel: 'Leave anyway',
     cancelLabel: 'Stay',
