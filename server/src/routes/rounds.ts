@@ -290,9 +290,52 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
       ).run(round.id, diagramId);
       writeRoundLog(db, round.id, diagramId, req.user!.id, 'removeDiagram');
     });
-    // T2 adds LiveRooms.notify and calls live.notify(diagramId, 'round', {}) here (contract).
-    if (ok) res.status(204).end();
+    if (!ok) return;
+    live.notify(diagramId, 'round', {});
+    res.status(204).end();
   });
+
+  // Unlock to fix / relock: lifts or restores the content lock on one open
+  // diagram (the Status rule stays either way; see rounds/lock.ts).
+  for (const action of ['unlock', 'relock'] as const) {
+    router.post(`/rounds/:rid/diagrams/:did/${action}`, (req, res) => {
+      const round = roundForMember(req, res);
+      if (!round) return;
+      const diagramId = intParam(req.params.did);
+      if (diagramId === null) {
+        res.status(400).json({ error: 'invalid diagram id' });
+        return;
+      }
+      const ok = mutate(res, () => {
+        const rd = db
+          .prepare('SELECT * FROM round_diagrams WHERE round_id = ? AND diagram_id = ?')
+          .get(round.id, diagramId) as RoundDiagramRow | undefined;
+        if (!rd) throw new RoundError(404, { error: 'diagram is not in this round', diagramId });
+        if (!isOpenState(diagramState(rd))) {
+          throw new RoundError(409, { error: 'diagram is not open in this round', diagramId });
+        }
+        if (action === 'unlock' && rd.unlocked_at !== null) {
+          throw new RoundError(409, { error: 'diagram is already unlocked', diagramId });
+        }
+        if (action === 'relock' && rd.unlocked_at === null) {
+          throw new RoundError(409, { error: 'diagram is already locked', diagramId });
+        }
+        if (action === 'unlock') {
+          db.prepare(
+            `UPDATE round_diagrams SET unlocked_by = ?, unlocked_at = datetime('now')
+             WHERE round_id = ? AND diagram_id = ?`,
+          ).run(req.user!.id, round.id, diagramId);
+        } else {
+          db.prepare('UPDATE round_diagrams SET unlocked_by = NULL, unlocked_at = NULL WHERE round_id = ? AND diagram_id = ?')
+            .run(round.id, diagramId);
+        }
+        writeRoundLog(db, round.id, diagramId, req.user!.id, action);
+      });
+      if (!ok) return;
+      live.notify(diagramId, 'round', {});
+      res.status(204).end();
+    });
+  }
 
   router.post('/rounds/:rid/coders', (req, res) => {
     const round = roundForMember(req, res);
