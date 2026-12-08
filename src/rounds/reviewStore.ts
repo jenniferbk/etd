@@ -1,6 +1,7 @@
 // The open diagram's review (spec §3.6): the server's ReviewState, refetched
 // on every live 'review' event so consensus picks sync to everyone in the
-// meeting. Consensus changes show at once and roll back by refetch on failure.
+// meeting. Consensus changes show at once; on failure they're undone locally,
+// then refetched.
 import { create } from 'zustand';
 import { getReview, putConsensus, type ConsensusCode, type ConsensusRow, type ReviewState } from '../api/rounds';
 import { useAuthStore } from '../api/authStore';
@@ -63,6 +64,8 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
         updatedBy: useAuthStore.getState().user?.displayName ?? '',
         updatedAt: new Date().toISOString(),
       };
+      // The move's row before this pick (or none), to put back if it's refused.
+      const previous = review.consensus.find((c) => c.moveId === moveId);
       set((s) => (s.review ? {
         review: { ...s.review, consensus: [...s.review.consensus.filter((c) => c.moveId !== moveId), row] },
       } : {}));
@@ -70,6 +73,15 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
         await putConsensus(review.roundId, review.diagramId, moveId, code);
       } catch (err) {
         useToastStore.getState().addToast('error', friendlyError(err));
+        // Undo locally first, so a refetch that fails too (a network drop)
+        // can't leave the refused pick showing as settled. Only while our row
+        // is still the one shown: a newer pick or a refetch already replaced it.
+        set((s) => {
+          if (!s.review || s.review.roundId !== review.roundId || s.review.diagramId !== review.diagramId) return {};
+          if (!s.review.consensus.includes(row)) return {};
+          const rest = s.review.consensus.filter((c) => c !== row);
+          return { review: { ...s.review, consensus: previous ? [...rest, previous] : rest } };
+        });
         await get().refetch();
       }
     },

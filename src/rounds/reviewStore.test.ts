@@ -1,5 +1,5 @@
 // The review store: load, live refetch, and optimistic consensus picks that
-// roll back (by refetch) with a toast when the server refuses.
+// roll back (locally, then by refetch) with a toast when the server refuses.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const localStorageStore = new Map<string, string>();
@@ -74,5 +74,25 @@ describe('useReviewStore', () => {
     await useReviewStore.getState().setConsensus('m1', { supportType: null, category: null, subtype: null });
     expect(useReviewStore.getState().review?.consensus).toEqual([]);
     expect(useToastStore.getState().toasts.map((t) => t.variant)).toEqual(['error']);
+  });
+
+  it('a refused pick restores the earlier consensus even when the refetch fails too', async () => {
+    const earlier = { moveId: 'm1', supportType: 'other' as const, category: null, subtype: null, updatedBy: 'Ben', updatedAt: 'x' };
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(json({ ...REVIEW, consensus: [earlier] }));
+    await useReviewStore.getState().load(3, 7);
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await useReviewStore.getState().setConsensus('m1', { supportType: 'question', category: 'catA', subtype: null });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(useReviewStore.getState().review?.consensus).toEqual([earlier]);
+    expect(useToastStore.getState().toasts.map((t) => t.variant)).toEqual(['error']);
+  });
+
+  it('a refused first pick removes it when the refetch fails too', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(json(REVIEW));
+    await useReviewStore.getState().load(3, 7);
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await useReviewStore.getState().setConsensus('m1', { supportType: 'question', category: 'catA', subtype: null });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(useReviewStore.getState().review?.consensus).toEqual([]);
   });
 });
