@@ -302,8 +302,12 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
     const ok = mutate(res, () => {
       const now = db.prepare('SELECT deleted_at FROM coding_rounds WHERE id = ?').get(round.id) as { deleted_at: string | null };
       if (now.deleted_at !== null) throw new RoundError(404, { error: 'round not found' });
-      const left = db.prepare('SELECT COUNT(*) AS n FROM round_diagrams WHERE round_id = ? AND removed_at IS NULL')
-        .get(round.id) as { n: number };
+      // A diagram erased from the trash no longer counts: the round page
+      // (which lists only diagrams that exist) shows nothing left either.
+      const left = db.prepare(
+        `SELECT COUNT(*) AS n FROM round_diagrams rd JOIN diagrams d ON d.id = rd.diagram_id
+          WHERE rd.round_id = ? AND rd.removed_at IS NULL`,
+      ).get(round.id) as { n: number };
       if (left.n > 0) throw new RoundError(409, { error: 'round still has diagrams' });
       db.prepare(`UPDATE coding_rounds SET deleted_at = datetime('now'), deleted_by = ? WHERE id = ?`).run(req.user!.id, round.id);
       writeRoundLog(db, round.id, null, req.user!.id, 'delete', { name: round.name });

@@ -149,6 +149,19 @@ describe('coding rounds', () => {
     expect((await request(app).get('/api/groups/1/rounds').set(auth(adminToken))).body).toHaveLength(1);
   });
 
+  it('deletes a round whose only diagram was finalized and then erased from the trash', async () => {
+    const { app, db, adminToken, adminId, mk, createRound } = await setup();
+    const d1 = await mk('One');
+    const rid = (await createRound({ name: 'R', diagramIds: [d1], coderIds: [adminId] })).body.id;
+    db.prepare(`UPDATE round_diagrams SET finalized_at = datetime('now') WHERE round_id = ?`).run(rid);
+    expect((await request(app).delete(`/api/diagrams/${d1}`).set(auth(adminToken))).status).toBe(204);
+    expect((await request(app).delete(`/api/diagrams/${d1}/permanent`).set(auth(adminToken))).status).toBe(204);
+    // The page shows no diagrams, so the server must agree the round is empty.
+    const round = (await request(app).get('/api/groups/1/rounds').set(auth(adminToken))).body.find((r: any) => r.id === rid);
+    expect(round.diagrams).toEqual([]);
+    expect((await request(app).delete(`/api/rounds/${rid}`).set(auth(adminToken))).status).toBe(204);
+  });
+
   it('lists rounds newest first and counts only coded current moves', async () => {
     const { app, adminToken, adminId, db, mk, createRound } = await setup();
     const d1 = await mk('One');
