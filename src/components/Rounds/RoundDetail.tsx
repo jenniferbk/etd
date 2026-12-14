@@ -19,7 +19,7 @@ import { NameModal } from '../Workspace/NameModal';
 import { PracticeTag } from './PracticeTag';
 import {
   STATE_LABELS, backToCodingMessage, canDeleteRound, coderStatusLabel, deleteRoundMessage, everyoneSubmitted, membersNotInRound, reopenMessage, startReviewMessage,
-  unsubmittedNames,
+  uncheckedLabel, uncheckedNames, unsubmittedNames,
 } from './roundLabels';
 
 interface RoundDetailProps {
@@ -96,7 +96,7 @@ export function RoundDetail({ groupId, round, onBack, onChanged }: RoundDetailPr
   const handleStartReview = async (d: RoundDiagram) => {
     const ok = await confirmAsync({
       title: 'Start review',
-      message: startReviewMessage(d.title, unsubmittedNames(d, round)),
+      message: startReviewMessage(d.title, unsubmittedNames(d, round), uncheckedNames(d, round)),
       confirmLabel: 'Start review',
     });
     if (ok) await run(() => startReview(round.id, d.diagramId));
@@ -310,6 +310,11 @@ export function RoundDetail({ groupId, round, onBack, onChanged }: RoundDetailPr
                     return (
                       <td key={c.userId} className="px-4! py-2.5! align-top" style={dc ? { color: theme.sidebar.text } : muted}>
                         {dc ? coderStatusLabel(dc, d.totalMoves) : '—'}
+                        {dc && (dc.uncheckedChanges ?? 0) > 0 && (
+                          <div className="text-xs mt-0.5!" style={{ color: theme.colors.warning }}>
+                            {uncheckedLabel(dc.uncheckedChanges)}
+                          </div>
+                        )}
                       </td>
                     );
                   })}

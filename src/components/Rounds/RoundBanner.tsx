@@ -22,7 +22,8 @@ import { useToastStore } from '../../store/toastStore';
 import { theme } from '../../utils/theme';
 import { openLibraryDiagram } from '../Workspace/openLibraryDiagram';
 import { disagreementOrder, stepDisagreement } from './reviewRows';
-import { backToCodingMessage, finalizeMessage, practiceCodingText, startReviewMessage, uncodedSubmitMessage, unsubmittedNames } from './roundLabels';
+import { backToCodingMessage, finalizeMessage, practiceCodingText, startReviewMessage, uncheckedNames, uncodedSubmitMessage, unsubmittedNames } from './roundLabels';
+import { ChangesButton } from './ChangesList';
 import { useCanvasReview } from './useCanvasReview';
 import { PracticeTag } from './PracticeTag';
 
@@ -122,7 +123,7 @@ export function RoundBanner() {
       const round = gid === null ? undefined : (await listRounds(gid)).find((r) => r.id === current.roundId);
       const d = round?.diagrams.find((x) => x.diagramId === diagramId);
       if (!round || !d) throw new Error('This round could not be found. Reload and try again.');
-      message = startReviewMessage(title, unsubmittedNames(d, round));
+      message = startReviewMessage(title, unsubmittedNames(d, round), uncheckedNames(d, round));
     } catch (err) {
       useToastStore.getState().addToast('error', friendlyError(err));
       return;
@@ -432,6 +433,7 @@ function CodingBar({ current, diagramId, title }: {
       >
         {loaded ? SAVE_TEXT[saveState] : 'Loading your coding copy…'}
       </span>
+      <ChangesButton className={buttonClass} style={secondaryStyle} />
       {current.submitted ? (
         <button onClick={() => void handleTakeBack()} disabled={busy || !loaded} className={buttonClass} style={secondaryStyle}>
           Take back

@@ -7,6 +7,7 @@ import { theme } from '../../utils/theme';
 import { ArgumentShape } from './shapes/ArgumentShape';
 import { PresenceOutlines } from './shapes/PresenceOutlines';
 import { ReviewRings } from './shapes/ReviewRings';
+import { ChangeMarks } from './shapes/ChangeMarks';
 import { LiveCursors } from './shapes/LiveCursors';
 import { getLiveSession } from '../../live/liveSession';
 import { TeacherSupportShape } from './shapes/TeacherSupportShape';
@@ -1192,6 +1193,9 @@ export function Canvas({ connectMode: connectModeProp, onConnectionStart, connec
 
           {/* Agreement rings around each move (review mode only) */}
           <ReviewRings elements={elements} />
+
+          {/* A coder's marks: master changes since they last checked */}
+          <ChangeMarks elements={elements} />
 
           {/* Teammates' selections (live collaboration) */}
           <PresenceOutlines elements={elements} />

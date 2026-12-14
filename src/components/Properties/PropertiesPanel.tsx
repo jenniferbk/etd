@@ -10,6 +10,7 @@ import { CodePicker } from './CodePicker';
 import { useDiagramMode, usePermissions } from '../../store/roundStore';
 import { CodingNoteFields } from '../Rounds/CodingNoteFields';
 import { OthersCodes } from '../Rounds/OthersCodes';
+import { ChangeDetails } from '../Rounds/ChangeDetails';
 import { useImagePaste } from '../../hooks/useImagePaste';
 import { requiredWidthForImage } from '../../utils/imageLayout';
 import { straightenRouting } from '../../utils/orthogonalRouting';
@@ -430,6 +431,8 @@ export function PropertiesPanel() {
         </div>
       )}
       <div className="flex gap-6 items-start h-full">
+        {/* A coder's mark: what changed in the master since they last checked */}
+        {coding && <ChangeDetails elementId={selectedElement.id} />}
         {/* Label and Type */}
         <div className="flex gap-4 flex-shrink-0">
           {isArgumentElement(selectedElement) && (
