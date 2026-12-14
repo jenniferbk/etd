@@ -8,7 +8,8 @@ export type DiagramRoundState = 'coding' | 'review' | 'finalized' | 'removed';
 
 export type RoundAction =
   | 'create' | 'rename' | 'addDiagram' | 'removeDiagram' | 'addCoder' | 'removeCoder'
-  | 'unlock' | 'relock' | 'submit' | 'unsubmit' | 'startReview' | 'consensus' | 'finalize' | 'reopen';
+  | 'unlock' | 'relock' | 'submit' | 'unsubmit' | 'startReview' | 'backToCoding' | 'consensus' | 'finalize'
+  | 'reopen';
 
 export interface RoundRow {
   id: number;

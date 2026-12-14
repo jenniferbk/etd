@@ -782,6 +782,50 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
     res.status(204).end();
   });
 
+  // Back to coding: undoes Start review. Coders' codes, private notes, and
+  // flags stay; submissions and consensus picks are cleared, and the log entry
+  // keeps what was cleared. The lock is left as it was.
+  router.delete('/rounds/:rid/diagrams/:did/review', (req, res) => {
+    const target = roundDiagramFor(req, res);
+    if (!target) return;
+    const { round } = target;
+    const diagramId = target.rd.diagram_id;
+    const ok = mutate(res, () => {
+      // Re-read inside the transaction so two clicks at once log only one.
+      const rd = db
+        .prepare('SELECT * FROM round_diagrams WHERE round_id = ? AND diagram_id = ?')
+        .get(round.id, diagramId) as RoundDiagramRow;
+      if (diagramState(rd) !== 'review') {
+        throw new RoundError(409, { error: 'diagram is not in review', diagramId });
+      }
+      const submissions = db
+        .prepare(
+          `SELECT user_id AS userId, submitted_at AS submittedAt FROM coder_submissions
+           WHERE round_id = ? AND diagram_id = ? ORDER BY user_id`,
+        )
+        .all(round.id, diagramId);
+      const consensus = db
+        .prepare(
+          `SELECT move_id AS moveId, support_type AS supportType, category, subtype,
+                  updated_by AS updatedBy, updated_at AS updatedAt
+           FROM consensus_codes WHERE round_id = ? AND diagram_id = ? ORDER BY move_id`,
+        )
+        .all(round.id, diagramId);
+      db.prepare('DELETE FROM coder_submissions WHERE round_id = ? AND diagram_id = ?').run(round.id, diagramId);
+      db.prepare('DELETE FROM consensus_codes WHERE round_id = ? AND diagram_id = ?').run(round.id, diagramId);
+      db.prepare(
+        `UPDATE round_diagrams SET review_started_at = NULL, review_started_by = NULL
+         WHERE round_id = ? AND diagram_id = ?`,
+      ).run(round.id, diagramId);
+      writeRoundLog(db, round.id, diagramId, req.user!.id, 'backToCoding', {
+        reviewStartedAt: rd.review_started_at, reviewStartedBy: rd.review_started_by, submissions, consensus,
+      });
+    });
+    if (!ok) return;
+    live.notify(diagramId, 'round', {});
+    res.status(204).end();
+  });
+
   router.get('/rounds/:rid/diagrams/:did/review', (req, res) => {
     const target = roundDiagramFor(req, res);
     if (!target) return;

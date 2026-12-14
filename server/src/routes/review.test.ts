@@ -74,6 +74,8 @@ async function setup() {
   const finalize = (codes: object[], token = adminToken, did = d1) =>
     request(app).post(`${base(did)}/finalize`).set(auth(token)).send({ codes });
   const reopen = (token = adminToken, did = d1) => request(app).post(`${base(did)}/reopen`).set(auth(token));
+  const backToCoding = (token = adminToken, did = d1) =>
+    request(app).delete(`${base(did)}/review`).set(auth(token));
   const exportRound = (token = adminToken) => request(app).get(`/api/rounds/${rid}/export`).set(auth(token));
   const doc = async (did = d1) => (await request(app).get(`/api/diagrams/${did}`).set(a)).body.snapshot;
   const unlock = (did = d1) => request(app).post(`${base(did)}/unlock`).set(a);
@@ -99,7 +101,7 @@ async function setup() {
   const adminId = (db.prepare("SELECT id FROM users WHERE email = 'admin@test.edu'").get() as { id: number }).id;
   return {
     ...t, app, a, A, B, other, outsider, d1, d2, rid, adminId, putCode, submit, startReview, review, consensus,
-    finalize, reopen, exportRound, doc, unlock, relock, ops, logRows, coderRows, consensusRows,
+    finalize, reopen, backToCoding, exportRound, doc, unlock, relock, ops, logRows, coderRows, consensusRows,
   };
 }
 
@@ -415,6 +417,79 @@ describe('review', () => {
       { userId: B.id, displayName: 'Coder B', removed: true, submitted: false },
     ]);
     expect(r.body.codes.map((c: any) => [c.userId, c.moveId])).toEqual([[B.id, 'm1']]);
+  });
+
+  it('back to coding keeps codes, clears submissions and consensus, logs what it cleared', async () => {
+    const {
+      A, B, other, adminId, putCode, submit, startReview, review, consensus, backToCoding, coderRows,
+      consensusRows, logRows, d1, d2,
+    } = await setup();
+    expect((await putCode(A.token, 'm1', code({ note: 'torn', flagged: true }))).status).toBe(204);
+    expect((await putCode(B.token, 'm1', code({ supportType: 'other', category: 'cat-b', subtype: null }))).status)
+      .toBe(204);
+    expect((await submit(A.token)).status).toBe(204);
+    expect((await submit(A.token, d2)).status).toBe(204);
+    expect((await startReview()).status).toBe(204);
+    expect((await consensus('m1', { supportType: 'question', category: 'cat-a', subtype: null })).status).toBe(204);
+    const codesBefore = coderRows();
+
+    expect((await backToCoding(other.token)).status).toBe(204);
+
+    expect(coderRows()).toEqual(codesBefore);
+    expect(consensusRows()).toEqual([]);
+    const r = await review();
+    expect(r.status).toBe(403);
+    expect(r.body).toEqual({ error: 'review has not started' });
+    // Layers are unfrozen; the other diagram's submission is untouched.
+    expect((await putCode(A.token, 'm1', code({ supportType: 'other', category: 'cat-c', subtype: null }))).status)
+      .toBe(204);
+    expect((await putCode(A.token, 'm1', code({ note: 'torn', flagged: true }))).status).toBe(204);
+
+    const log = logRows('backToCoding');
+    expect(log).toHaveLength(1);
+    expect(log[0]).toMatchObject({ userId: other.id, diagramId: d1 });
+    expect(log[0].detail.reviewStartedBy).toBe(adminId);
+    expect(log[0].detail.reviewStartedAt).toBeTypeOf('string');
+    expect(log[0].detail.submissions.map((s: any) => s.userId)).toEqual([A.id]);
+    expect(log[0].detail.consensus).toEqual([
+      expect.objectContaining({ moveId: 'm1', supportType: 'question', category: 'cat-a', subtype: null, updatedBy: adminId }),
+    ]);
+
+    // Starting review again begins clean.
+    expect((await startReview()).status).toBe(204);
+    const again = await review();
+    expect(again.body.consensus).toEqual([]);
+    expect(again.body.coders.every((c: any) => c.submitted === false)).toBe(true);
+    expect(again.body.codes).toEqual([
+      { userId: A.id, moveId: 'm1', supportType: 'question', category: 'cat-a', subtype: 'kind-a', note: 'torn', flagged: true },
+      { userId: B.id, moveId: 'm1', supportType: 'other', category: 'cat-b', subtype: null, note: '', flagged: false },
+    ]);
+  });
+
+  it('back to coding keeps the lock state', async () => {
+    const { startReview, backToCoding, unlock, db, rid, d1 } = await setup();
+    expect((await startReview()).status).toBe(204);
+    expect((await unlock()).status).toBe(204);
+    expect((await backToCoding()).status).toBe(204);
+    const row = db.prepare('SELECT unlocked_at AS u, review_started_at AS r FROM round_diagrams WHERE round_id = ? AND diagram_id = ?')
+      .get(rid, d1) as { u: string | null; r: string | null };
+    expect(row.u).not.toBeNull();
+    expect(row.r).toBeNull();
+  });
+
+  it('back to coding is refused outside review (409) and for non-members (403)', async () => {
+    const { outsider, startReview, finalize, backToCoding, logRows, d1 } = await setup();
+    expect((await backToCoding()).status).toBe(409);
+    expect((await startReview()).status).toBe(204);
+    expect((await backToCoding(outsider.token)).status).toBe(403);
+    expect((await backToCoding()).status).toBe(204);
+    const second = await backToCoding();
+    expect(second.status).toBe(409);
+    expect(second.body).toEqual({ error: 'diagram is not in review', diagramId: d1 });
+    expect(logRows('backToCoding')).toHaveLength(1);
+    expect((await startReview()).status).toBe(204);
+    expect((await finalize([{ moveId: 'm1', supportType: 'other', category: null, subtype: null }])).status).toBe(200);
+    expect((await backToCoding()).status).toBe(409);
   });
 
   it('finalize/consensus refused outside review (409)', async () => {
