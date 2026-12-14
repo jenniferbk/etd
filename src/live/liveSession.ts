@@ -14,7 +14,7 @@ import { keepSelection } from './selection';
 import { useAuthStore } from '../api/authStore';
 import { useCloudStore } from '../store/cloudStore';
 import { useDiagramStore } from '../store';
-import { useRoundStore } from '../store/roundStore';
+import { getOpenRoundContext, useRoundStore } from '../store/roundStore';
 import { useToastStore } from '../store/toastStore';
 import type { AnalyticNote, Connection, DiagramElement, Transcript } from '../types';
 import type { StyleConfig } from '../types/styleConfig';
@@ -343,8 +343,9 @@ export class LiveSession {
       // diagram selected) for elements that are still there.
       const kept = keepSelection(selectedIds, useDiagramStore.getState());
       if (kept.length > 0) useDiagramStore.getState().setSelectedIds(kept);
-      // loadDiagram normalizes (migrations, sizes, title); send that back.
-      this.local = docFromStore();
+      // loadDiagram normalizes (migrations, sizes, title); send that back,
+      // unless the diagram is archived (read-only: the server would refuse it).
+      this.local = this.isArchived() ? doc : docFromStore();
       useDiagramStore.temporal.getState().clear();
     } else {
       this.onReset(doc, data.currentVersionId as number, data.seq as number, (data.lastBatchNo as number | undefined) ?? 0);
@@ -440,6 +441,14 @@ export class LiveSession {
       this.updateStatus();
       return;
     }
+    if (this.isArchived()) {
+      // Read-only until unarchived: the server would refuse this batch, so
+      // roll it back here, quietly (the views already offer no editing).
+      this.local = this.engine.discard(batch.batchId, this.local);
+      if (useCloudStore.getState().preview === null && !this.detached) applyDocToStore(this.local);
+      this.updateStatus();
+      return;
+    }
     this.sending = true;
     this.updateStatus();
     try {
@@ -525,6 +534,11 @@ export class LiveSession {
 
   /** Refresh the open diagram's round context (lock state, mode). Best
    *  effort: a failure keeps the current context until the next event. */
+  /** The open diagram is archived (its round context says so). */
+  private isArchived(): boolean {
+    return useCloudStore.getState().diagramId === this.diagramId && getOpenRoundContext()?.archived === true;
+  }
+
   private reloadRoundContext(): void {
     if (this.stopped || this.detached) return;
     useRoundStore.getState().loadContext(this.diagramId).catch(() => undefined);

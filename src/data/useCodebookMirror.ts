@@ -6,6 +6,14 @@ import { useDiagramStore } from '../store';
 import { useCodebookStore } from '../store/codebookStore';
 import { applyMirroredStyleConfig, docFromStore, isApplyingRemoteDoc } from '../live/storeBridge';
 import { createMirrorSync } from './mirrorSync';
+import { getOpenRoundContext } from '../store/roundStore';
+
+/** Whether the codebook may be mirrored into the open diagram now: it belongs
+ *  to this group and isn't archived (read-only; the write would be refused
+ *  and retried forever). Read live, not from a render. */
+export function mirrorAllowed(groupId: number): boolean {
+  return useCloudStore.getState().groupId === groupId && getOpenRoundContext()?.archived !== true;
+}
 
 export function useCodebookMirror(): void {
   const groupId = useCloudStore((s) => s.groupId);
@@ -17,7 +25,7 @@ export function useCodebookMirror(): void {
     const sync = createMirrorSync({
       // Read live, not from the render: a local file load clears the cloud
       // target synchronously before loadDiagram, ahead of this effect's cleanup.
-      isActive: () => !cancelled && useCloudStore.getState().groupId === groupId,
+      isActive: () => !cancelled && mirrorAllowed(groupId),
       getCodebook: () => useCodebookStore.getState().byGroup[groupId],
       getStyleConfig: () => useDiagramStore.getState().styleConfig,
       write: applyMirroredStyleConfig,
