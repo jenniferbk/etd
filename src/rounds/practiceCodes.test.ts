@@ -111,6 +111,19 @@ describe('practice codes poll', () => {
     expect(usePracticeCodes.getState().byMove.size).toBe(0);
   });
 
+  it('is not loaded until a reply lands, and stays unloaded when the first fetch fails', async () => {
+    api.getRoundCodes.mockRejectedValueOnce(new Error('offline'));
+    startPracticePoll(3, 9);
+    expect(usePracticeCodes.getState().loaded).toBe(false);
+    await flush();
+    expect(usePracticeCodes.getState().loaded).toBe(false);
+    vi.advanceTimersByTime(5000);
+    await flush();
+    expect(usePracticeCodes.getState().loaded).toBe(true);
+    stopPracticePoll();
+    expect(usePracticeCodes.getState().loaded).toBe(false);
+  });
+
   it('keeps the last data when a fetch fails', async () => {
     startPracticePoll(3, 9);
     await flush();

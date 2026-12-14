@@ -19,9 +19,12 @@ interface PracticeCodesState {
   coders: ReviewState['coders'];
   /** Other coders' codes by move id. */
   byMove: Map<string, OtherCode[]>;
+  /** A reply has landed for this diagram. Until then nothing is shown: an
+   *  empty list would read as "everyone agrees". */
+  loaded: boolean;
 }
 
-const EMPTY: PracticeCodesState = { roundId: null, diagramId: null, coders: [], byMove: new Map() };
+const EMPTY: PracticeCodesState = { roundId: null, diagramId: null, coders: [], byMove: new Map(), loaded: false };
 
 export const usePracticeCodes = create<PracticeCodesState>(() => ({ ...EMPTY, byMove: new Map() }));
 
@@ -41,7 +44,7 @@ async function fetchCodes(gen: number, roundId: number, diagramId: number): Prom
       if (list) list.push(c);
       else byMove.set(c.moveId, [c]);
     }
-    usePracticeCodes.setState({ coders, byMove });
+    usePracticeCodes.setState({ coders, byMove, loaded: true });
   } catch {
     // Keep the last data; the next tick or focus tries again.
   }
@@ -51,7 +54,7 @@ async function fetchCodes(gen: number, roundId: number, diagramId: number): Prom
 export function startPracticePoll(roundId: number, diagramId: number): void {
   stopPracticePoll();
   const gen = generation;
-  usePracticeCodes.setState({ roundId, diagramId, coders: [], byMove: new Map() });
+  usePracticeCodes.setState({ roundId, diagramId, coders: [], byMove: new Map(), loaded: false });
   const tick = () => {
     if (typeof document === 'undefined' || document.visibilityState === 'visible') {
       void fetchCodes(gen, roundId, diagramId);

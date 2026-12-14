@@ -29,11 +29,11 @@ export function usePracticeMoves(): PracticeView | null {
   const myId = useAuthStore((s) => s.user?.id ?? null);
   const elements = useDiagramStore((s) => s.elements);
   const meta = useCodingStore((s) => s.meta);
-  const { diagramId: followed, coders, byMove } = usePracticeCodes();
+  const { diagramId: followed, coders, byMove, loaded } = usePracticeCodes();
 
   return useMemo(() => {
-    if (mode !== 'coding' || !practice || myId === null || followed === null || followed !== diagramId) return null;
+    if (mode !== 'coding' || !practice || myId === null || !loaded || followed === null || followed !== diagramId) return null;
     const moves = practiceMoves(elements, myId, meta, coders, byMove, codebook);
     return { moves, byId: new Map(moves.map((m) => [m.moveId, m])), myId, codebook };
-  }, [mode, practice, myId, followed, diagramId, elements, meta, coders, byMove, codebook]);
+  }, [mode, practice, myId, loaded, followed, diagramId, elements, meta, coders, byMove, codebook]);
 }
