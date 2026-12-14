@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { Router } from 'express';
 import { z } from 'zod';
 import { requireAuth } from '../auth.js';
@@ -6,7 +7,7 @@ import { packSnapshot, unpackSnapshot } from '../snapshots.js';
 import type { Db } from '../db.js';
 import type { LiveRooms } from '../live.js';
 import { opSchema } from '../liveOps.js';
-import { openRoundFor } from '../rounds/db.js';
+import { currentSnapshot, openRoundFor } from '../rounds/db.js';
 import { docRefusedBy, lockBody, opsRefusedBy } from '../rounds/lock.js';
 
 const snapshotSchema = z.record(z.string(), z.unknown());
@@ -251,6 +252,63 @@ export function diagramRoutes(db: Db, live: LiveRooms): Router {
       }
     }
     res.status(results.length === 0 ? 500 : 200).json(failed.length > 0 ? { results, failed } : { results });
+  });
+
+  // Element styles for the whole group (Element styles → "Apply to every
+  // diagram in the group"): each non-trashed diagram's argument and
+  // responsive-move type styles become these; its kinds (subtypes) and
+  // codebook categories are kept. One labeled version per changed diagram;
+  // diagrams that already match are skipped. A `set styleConfig` op is
+  // allowed on a diagram locked for coding.
+  const typeStyle = z.object({
+    label: z.string().min(1).max(100),
+    borderStyle: z.enum(['solid', 'dashed', 'dotted']),
+    borderShape: z.enum(['rectangle', 'rounded', 'ellipse']),
+    backgroundColor: z.string().regex(/^#[0-9A-Fa-f]{6}$/),
+  });
+  const elementStylesSchema = z.object({
+    argumentTypes: z.object({
+      data: typeStyle, claim: typeStyle, warrant: typeStyle, backing: typeStyle, qualifier: typeStyle, rebuttal: typeStyle,
+    }),
+    supportTypes: z.object({ action: typeStyle, question: typeStyle, other: typeStyle }),
+  });
+  router.post('/groups/:id/element-styles', (req, res) => {
+    const groupId = Number(req.params.id);
+    if (!Number.isInteger(groupId)) {
+      res.status(400).json({ error: 'invalid group id' });
+      return;
+    }
+    if (getRole(db, req.user!.id, groupId) === null) {
+      res.status(403).json({ error: 'not a member of this group' });
+      return;
+    }
+    const parsed = elementStylesSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'invalid element styles' });
+      return;
+    }
+    const { argumentTypes, supportTypes } = parsed.data;
+    const ids = (db.prepare('SELECT id FROM diagrams WHERE group_id = ? AND deleted_at IS NULL ORDER BY id').all(groupId) as
+      { id: number }[]).map((r) => r.id);
+    let updated = 0;
+    let skipped = 0;
+    for (const diagramId of ids) {
+      const snap = currentSnapshot(db, live, diagramId) as { styleConfig?: unknown } | null;
+      const current = snap && typeof snap.styleConfig === 'object' && snap.styleConfig !== null
+        ? snap.styleConfig as Record<string, unknown>
+        : {};
+      if (isDeepStrictEqual(current.argumentTypes, argumentTypes) && isDeepStrictEqual(current.supportTypes, supportTypes)) {
+        skipped += 1;
+        continue;
+      }
+      const value = { ...current, argumentTypes, supportTypes };
+      live.applyAndSave(
+        diagramId, `styles:${req.user!.id}`, `styles:${Date.now()}:${diagramId}`,
+        [{ t: 'set', k: 'styleConfig', value }], req.user!, 'Element styles applied',
+      );
+      updated += 1;
+    }
+    res.json({ updated, skipped });
   });
 
   router.get('/diagrams/:id/thumbnail', (req, res) => {

@@ -190,3 +190,75 @@ describe('group data endpoints', () => {
     expect(opened.body.snapshot.name).toBe('New name');
   });
 });
+
+describe('element styles for every diagram in a group', () => {
+  const style = (over: object = {}) => ({ label: 'X', borderStyle: 'dashed', borderShape: 'ellipse', backgroundColor: '#FFFFFF', ...over });
+  const body = () => ({
+    argumentTypes: Object.fromEntries(['data', 'claim', 'warrant', 'backing', 'qualifier', 'rebuttal'].map((k) => [k, style({ borderStyle: 'solid', borderShape: 'rectangle' })])),
+    supportTypes: { action: style({ backgroundColor: '#FFF8DC' }), question: style(), other: style() },
+  });
+  const KEEP = { subtypes: { action: [], question: [], other: [{ id: 'displays', label: 'Displays' }] }, categories: [{ id: 'c1', label: 'C', type: 'question' }] };
+
+  it('element-styles replaces type styles on every non-trashed diagram, keeps kinds and categories, one labeled version each', async () => {
+    const { app, adminToken } = await setup();
+    const mkWith = async (title: string, styleConfig: object) =>
+      (await request(app).post('/api/diagrams').set(auth(adminToken)).send({ groupId: 1, title, snapshot: { ...SNAP, styleConfig } })).body.id as number;
+    const a = await mkWith('One', { ...KEEP, argumentTypes: {}, supportTypes: {} });
+    const b = await mkWith('Two', {});
+    const t = await mkWith('Trashed', {});
+    await request(app).delete(`/api/diagrams/${t}`).set(auth(adminToken));
+    const r = await request(app).post('/api/groups/1/element-styles').set(auth(adminToken)).send(body());
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ updated: 2, skipped: 0 });
+    const sa = (await request(app).get(`/api/diagrams/${a}`).set(auth(adminToken))).body.snapshot.styleConfig;
+    expect(sa.supportTypes).toEqual(body().supportTypes);
+    expect(sa.argumentTypes).toEqual(body().argumentTypes);
+    expect(sa.subtypes).toEqual(KEEP.subtypes);
+    expect(sa.categories).toEqual(KEEP.categories);
+    const sb = (await request(app).get(`/api/diagrams/${b}`).set(auth(adminToken))).body.snapshot.styleConfig;
+    expect(sb.supportTypes.action.backgroundColor).toBe('#FFF8DC');
+    const versions = (await request(app).get(`/api/diagrams/${a}/versions`).set(auth(adminToken))).body;
+    expect(versions[0].label).toBe('Element styles applied');
+  });
+
+  it('element-styles skips diagrams that already match', async () => {
+    const { app, adminToken, mk } = await setup();
+    const a = await mk('One');
+    expect((await request(app).post('/api/groups/1/element-styles').set(auth(adminToken)).send(body())).body).toEqual({ updated: 1, skipped: 0 });
+    const before = (await request(app).get(`/api/diagrams/${a}/versions`).set(auth(adminToken))).body.length;
+    expect((await request(app).post('/api/groups/1/element-styles').set(auth(adminToken)).send(body())).body).toEqual({ updated: 0, skipped: 1 });
+    expect((await request(app).get(`/api/diagrams/${a}/versions`).set(auth(adminToken))).body.length).toBe(before);
+  });
+
+  it('element-styles validates the body (400) and refuses non-members (403)', async () => {
+    const { app, adminToken, mk } = await setup();
+    await mk('One');
+    const bad = body();
+    (bad.supportTypes as any).question.borderShape = 'hexagon';
+    expect((await request(app).post('/api/groups/1/element-styles').set(auth(adminToken)).send(bad)).status).toBe(400);
+    const missing = body();
+    delete (missing.supportTypes as any).other;
+    expect((await request(app).post('/api/groups/1/element-styles').set(auth(adminToken)).send(missing)).status).toBe(400);
+    const color = body();
+    (color.supportTypes as any).action.backgroundColor = 'red';
+    expect((await request(app).post('/api/groups/1/element-styles').set(auth(adminToken)).send(color)).status).toBe(400);
+    const g2 = await request(app).post('/api/groups').set(auth(adminToken)).send({ name: 'Other' });
+    const inv = await request(app).post('/api/invites').set(auth(adminToken)).send({ groupId: g2.body.id });
+    const reg = await request(app).post('/api/auth/register').send({
+      inviteToken: inv.body.token, email: 'o@uga.edu', password: 'longenough', displayName: 'O', acceptedPolicy: true,
+    });
+    expect((await request(app).post('/api/groups/1/element-styles').set(auth(reg.body.token)).send(body())).status).toBe(403);
+  });
+
+  it('element-styles applies to a diagram locked in a coding round', async () => {
+    const { app, adminToken } = await setup();
+    const id = (await request(app).post('/api/diagrams').set(auth(adminToken))
+      .send({ groupId: 1, title: 'Locked', snapshot: { ...SNAP, episode: { status: 'vetted' }, elements: [{ id: 'm1', type: 'support', supportType: 'action', content: 'M' }] } })).body.id as number;
+    const adminId = (await request(app).get('/api/auth/me').set(auth(adminToken))).body.user?.id
+      ?? (await request(app).get('/api/auth/me').set(auth(adminToken))).body.id;
+    const round = await request(app).post('/api/groups/1/rounds').set(auth(adminToken)).send({ name: 'R', diagramIds: [id], coderIds: [adminId] });
+    expect(round.status).toBe(200);
+    const r = await request(app).post('/api/groups/1/element-styles').set(auth(adminToken)).send(body());
+    expect(r.body).toEqual({ updated: 1, skipped: 0 });
+  });
+});
