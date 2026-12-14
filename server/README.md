@@ -193,7 +193,11 @@ diagram's submissions and consensus picks, copying them into its
 (`coding_rounds.practice`, added to an existing database on start) is a
 practice round: `GET /api/rounds/:rid/diagrams/:did/codes` gives any group
 member every coder's codes while coding (403 for a normal round), and its
-finalize version is labeled "Practice consensus: <name>". Coders' codes, private notes, flags, consensus
+finalize version is labeled "Practice consensus: <name>". `DELETE
+/api/rounds/:rid` deletes a round only when no diagram is left in it (409
+otherwise): it sets `coding_rounds.deleted_at` and `deleted_by` (added to an
+existing database on start), hides the round from the list, and answers 404
+for it afterwards; its rows and log stay. Coders' codes, private notes, flags, consensus
 picks, and the round log are never deleted, so back them up with the rest of
 the database (Section 7).
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { RoundDiagram, RoundSummary } from '../../api/rounds';
 import {
   badgeText, coderStatusLabel, everyoneSubmitted, finalizeMessage, membersNotInRound, reopenMessage, roundCountsLabel,
-  backToCodingMessage, practiceCodingText, startReviewMessage, uncodedSubmitMessage, unsubmittedNames,
+  backToCodingMessage, canDeleteRound, deleteRoundMessage, practiceCodingText, startReviewMessage, uncodedSubmitMessage, unsubmittedNames,
 } from './roundLabels';
 
 const diagram = (over: Partial<RoundDiagram> = {}): RoundDiagram => ({
@@ -156,5 +156,25 @@ describe('practice labels', () => {
 
   it('the practice coding banner text', () => {
     expect(practiceCodingText('Week 1')).toBe('Practice round "Week 1": everyone\'s codes are visible to the group.');
+  });
+});
+
+describe('delete round', () => {
+  it('can delete a round with no diagrams, or only removed ones', () => {
+    expect(canDeleteRound(round({ diagrams: [] }))).toBe(true);
+    expect(canDeleteRound(round({ diagrams: [diagram({ state: 'removed' }), diagram({ diagramId: 2, state: 'removed' })] }))).toBe(true);
+  });
+
+  it('cannot delete a round with a diagram in coding, review, or finalized', () => {
+    for (const state of ['coding', 'review', 'finalized'] as const) {
+      expect(canDeleteRound(round({ diagrams: [diagram({ state: 'removed' }), diagram({ diagramId: 2, state })] }))).toBe(false);
+    }
+  });
+
+  it('the confirmation names the round', () => {
+    expect(deleteRoundMessage('test round hi guys')).toBe(
+      'Delete test round hi guys? It has no diagrams left, so it disappears from the Rounds list. '
+      + 'Its record (including any codes from removed diagrams) stays on the server.',
+    );
   });
 });

@@ -3,7 +3,7 @@ import { ChevronLeft } from 'lucide-react';
 import { api } from '../../api/client';
 import { friendlyError } from '../../api/friendlyError';
 import {
-  addRoundCoder, addRoundDiagram, backToCoding, relockDiagram, removeRoundCoder, removeRoundDiagram, renameRound,
+  addRoundCoder, addRoundDiagram, backToCoding, deleteRound, relockDiagram, removeRoundCoder, removeRoundDiagram, renameRound,
   reopenReview, roundCandidates, startReview, unlockDiagram,
   type RoundCandidate, type RoundCoder, type RoundDiagram, type RoundSummary,
 } from '../../api/rounds';
@@ -18,7 +18,7 @@ import { openLibraryDiagram } from '../Workspace/openLibraryDiagram';
 import { NameModal } from '../Workspace/NameModal';
 import { PracticeTag } from './PracticeTag';
 import {
-  STATE_LABELS, backToCodingMessage, coderStatusLabel, everyoneSubmitted, membersNotInRound, reopenMessage, startReviewMessage,
+  STATE_LABELS, backToCodingMessage, canDeleteRound, coderStatusLabel, deleteRoundMessage, everyoneSubmitted, membersNotInRound, reopenMessage, startReviewMessage,
   unsubmittedNames,
 } from './roundLabels';
 
@@ -111,6 +111,27 @@ export function RoundDetail({ groupId, round, onBack, onChanged }: RoundDetailPr
       variant: 'destructive',
     });
     if (ok) await run(() => backToCoding(round.id, d.diagramId));
+  };
+
+  // A round with no diagrams left (e.g. a test round) can be deleted.
+  const handleDelete = async () => {
+    const ok = await confirmAsync({
+      title: 'Delete round',
+      message: deleteRoundMessage(round.name),
+      confirmLabel: 'Delete round',
+      variant: 'destructive',
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      await deleteRound(round.id);
+      useToastStore.getState().addToast('info', `Deleted ${round.name}.`);
+      onBack();
+    } catch (err) {
+      useToastStore.getState().addToast('error', friendlyError(err));
+    } finally {
+      setBusy(false);
+    }
   };
 
   // Spec §3.7: to fix a consensus mistake; finalizing again writes a new version.
@@ -234,6 +255,16 @@ export function RoundDetail({ groupId, round, onBack, onChanged }: RoundDetailPr
         >
           Rename
         </button>
+        {canDeleteRound(round) && (
+          <button
+            onClick={() => void handleDelete()}
+            disabled={busy}
+            className="px-3! py-1.5! rounded-lg text-sm font-medium transition-colors disabled:opacity-50"
+            style={secondaryButtonStyle}
+          >
+            Delete round
+          </button>
+        )}
       </div>
 
       <div

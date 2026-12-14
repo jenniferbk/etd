@@ -84,3 +84,13 @@ export function membersNotInRound(members: GroupMember[], round: RoundSummary): 
   const active = new Set(round.coders.filter((c) => !c.removed).map((c) => c.userId));
   return members.filter((m) => !active.has(m.id));
 }
+
+/** A round can be deleted once no diagram is left in it (all removed, or none added). */
+export function canDeleteRound(round: RoundSummary): boolean {
+  return round.diagrams.every((d) => d.state === 'removed');
+}
+
+export function deleteRoundMessage(name: string): string {
+  return `Delete ${name}? It has no diagrams left, so it disappears from the Rounds list. `
+    + 'Its record (including any codes from removed diagrams) stays on the server.';
+}

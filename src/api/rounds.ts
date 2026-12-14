@@ -121,6 +121,9 @@ export const startReview = (rid: number, did: number) =>
 export const backToCoding = (rid: number, did: number) =>
   api<void>(`${roundDiagram(rid, did)}/review`, { method: 'DELETE' });
 
+/** Delete a round with no diagrams left in it (soft delete; its record stays). */
+export const deleteRound = (rid: number) => api<void>(`/api/rounds/${rid}`, { method: 'DELETE' });
+
 /** Practice rounds only: every coder's codes while coding. */
 export const getRoundCodes = (rid: number, did: number) => api<RoundCodes>(`${roundDiagram(rid, did)}/codes`);
 
