@@ -75,11 +75,17 @@ describe('openDb', () => {
     const dir = mkdtempSync(join(tmpdir(), 'etd-db-'));
     const path = join(dir, 'old.db');
     const first = openDb(path);
-    first.prepare('INSERT INTO round_diagrams (round_id, diagram_id, finalized_at) VALUES (1, 999, datetime(\'now\'))').run();
+    first.prepare('INSERT INTO round_diagrams (round_id, diagram_id, finalized_at, settled_json) VALUES (1, 999, datetime(\'now\'), \'{}\')').run();
+    first.prepare("INSERT INTO coder_baselines (round_id, diagram_id, user_id, fingerprints_json) VALUES (1, 999, 1, '{}')").run();
+    first.prepare("INSERT INTO coder_checks (round_id, diagram_id, user_id, element_id, reference_json) VALUES (1, 999, 1, 'e', '{}')").run();
     first.close();
     const db = openDb(path);
     const row = db.prepare('SELECT removed_at FROM round_diagrams WHERE diagram_id = 999').get() as { removed_at: string | null };
     expect(row.removed_at).not.toBeNull();
+    // Its text (fingerprints) goes: a new diagram reusing the id never shows it.
+    expect(db.prepare('SELECT settled_json FROM round_diagrams WHERE diagram_id = 999').get()).toEqual({ settled_json: null });
+    expect(db.prepare('SELECT * FROM coder_baselines WHERE diagram_id = 999').all()).toEqual([]);
+    expect(db.prepare('SELECT * FROM coder_checks WHERE diagram_id = 999').all()).toEqual([]);
     db.close();
     rmSync(dir, { recursive: true, force: true });
   });

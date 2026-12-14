@@ -794,6 +794,10 @@ export function diagramRoutes(db: Db, live: LiveRooms): Router {
       // Its round records stay (codes are kept) but leave every round view,
       // so a new diagram that reuses this id never inherits them.
       db.prepare(`UPDATE round_diagrams SET removed_at = datetime('now') WHERE diagram_id = ? AND removed_at IS NULL`).run(row.id);
+      // Change-mark fingerprints hold its text (speaker names too): erased with it.
+      db.prepare('UPDATE round_diagrams SET settled_json = NULL WHERE diagram_id = ?').run(row.id);
+      db.prepare('DELETE FROM coder_baselines WHERE diagram_id = ?').run(row.id);
+      db.prepare('DELETE FROM coder_checks WHERE diagram_id = ?').run(row.id);
     })();
     res.status(204).end();
   });

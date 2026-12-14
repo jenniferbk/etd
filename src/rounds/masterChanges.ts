@@ -4,6 +4,7 @@
 // check for master edits runs on the same beat). Checked hides a mark at once
 // and then refetches; a refusal brings it back.
 import { create } from 'zustand';
+import { ApiError } from '../api/client';
 import { friendlyError } from '../api/friendlyError';
 import { checkChange, getChanges, type MasterChange } from '../api/rounds';
 import { useToastStore } from '../store/toastStore';
@@ -24,6 +25,10 @@ const EMPTY: MasterChangesState = { roundId: null, diagramId: null, changes: [],
 export const useMasterChanges = create<MasterChangesState>(() => ({ ...EMPTY, byId: new Map() }));
 
 let generation = 0;
+/** Each request's number; a reply older than the last one shown is dropped
+ *  (a poll sent before a Checked must not bring the mark back). */
+let requested = 0;
+let shownSeq = 0;
 let timer: ReturnType<typeof setInterval> | null = null;
 let detach: (() => void) | null = null;
 
@@ -33,9 +38,12 @@ const show = (changes: MasterChange[]) =>
 async function fetchChanges(gen: number): Promise<void> {
   const { roundId, diagramId } = useMasterChanges.getState();
   if (roundId === null || diagramId === null) return;
+  const seq = ++requested;
   try {
     const { changes } = await getChanges(roundId, diagramId);
-    if (gen === generation) show(changes);
+    if (gen !== generation || seq < shownSeq) return;
+    shownSeq = seq;
+    show(changes);
   } catch {
     // Keep the last marks; the next tick or focus tries again.
   }
@@ -65,6 +73,11 @@ export function stopChangesPoll(): void {
   useMasterChanges.setState({ ...EMPTY, byId: new Map() });
 }
 
+/** Refetch now (the coding copy just took in a master change). */
+export async function refreshChanges(): Promise<void> {
+  await fetchChanges(generation);
+}
+
 /** The coder clicked Checked on a mark. */
 export async function markChecked(change: MasterChange): Promise<void> {
   const { roundId, diagramId, changes } = useMasterChanges.getState();
@@ -74,7 +87,9 @@ export async function markChecked(change: MasterChange): Promise<void> {
   try {
     await checkChange(roundId, diagramId, change.elementId, change.after);
   } catch (err) {
-    if (gen === generation) useToastStore.getState().addToast('error', friendlyError(err));
+    // 404: the mark is already gone (a Relock put the element back as checked).
+    const gone = err instanceof ApiError && err.status === 404;
+    if (gen === generation && !gone) useToastStore.getState().addToast('error', friendlyError(err));
   }
   if (gen === generation) await fetchChanges(gen);
 }

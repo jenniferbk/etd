@@ -1195,7 +1195,7 @@ export function Canvas({ connectMode: connectModeProp, onConnectionStart, connec
           <ReviewRings elements={elements} />
 
           {/* A coder's marks: master changes since they last checked */}
-          <ChangeMarks elements={elements} />
+          <ChangeMarks elements={elements} connections={connections} />
 
           {/* Teammates' selections (live collaboration) */}
           <PresenceOutlines elements={elements} />

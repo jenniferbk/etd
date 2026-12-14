@@ -34,7 +34,7 @@ import { useToastStore } from '../store/toastStore';
 import type { DiagramElement } from '../types';
 import { EMPTY_META, layerCodesOf, metaOf, overlayCodes, pendingWrites, withCodesFrom, type MoveMeta } from './coding';
 import { modeFor } from './modes';
-import { startChangesPoll, stopChangesPoll } from './masterChanges';
+import { refreshChanges, startChangesPoll, stopChangesPoll } from './masterChanges';
 import { startPracticePoll, stopPracticePoll } from './practiceCodes';
 
 const DEBOUNCE_MS = 800;
@@ -438,6 +438,8 @@ async function refreshBase(gen: number, diagramId: number): Promise<void> {
   base = docFromStore();
   useCloudStore.getState().setBaseVersionId(d.currentVersionId);
   noteChange();
+  // The copy now shows the master's latest: bring the marks up to date with it.
+  void refreshChanges();
 }
 
 /** Write the coding copy into the store. Never with a live session: one

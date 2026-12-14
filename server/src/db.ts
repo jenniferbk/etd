@@ -251,6 +251,11 @@ function migrate(db: Db): void {
   // them. Erase does this since 2026-12-14; this catches earlier erases.
   db.exec(`UPDATE round_diagrams SET removed_at = datetime('now')
            WHERE removed_at IS NULL AND diagram_id NOT IN (SELECT id FROM diagrams)`);
+  // Change-mark fingerprints of erased diagrams hold their text: erase it too.
+  db.exec(`UPDATE round_diagrams SET settled_json = NULL
+           WHERE settled_json IS NOT NULL AND diagram_id NOT IN (SELECT id FROM diagrams);
+           DELETE FROM coder_baselines WHERE diagram_id NOT IN (SELECT id FROM diagrams);
+           DELETE FROM coder_checks WHERE diagram_id NOT IN (SELECT id FROM diagrams);`);
   if (!versionCols.has('auto')) db.exec('ALTER TABLE diagram_versions ADD COLUMN auto INTEGER NOT NULL DEFAULT 0');
   if (!versionCols.has('saved_at')) db.exec('ALTER TABLE diagram_versions ADD COLUMN saved_at TEXT');
   // Codebook categories: kinds reference a category row by id. The legacy

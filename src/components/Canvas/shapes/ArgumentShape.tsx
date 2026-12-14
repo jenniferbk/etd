@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { attachedQualifierCenter, qualifierWidth, QUALIFIER_HEIGHT } from './qualifierBox';
 import { Group, Rect, Ellipse, Text, Path } from 'react-konva';
 import { generateCloudPath } from '../../../utils/cloudPath';
 import Konva from 'konva';
@@ -9,8 +10,6 @@ import { NoteBadge } from './NoteBadge';
 import { useDiagramStore } from '../../../store';
 import { resolveArgumentStyle, dashArrayForBorderStyle } from '../../../utils/styleResolver';
 import { getClaimRole, deriveClaimLabel } from '../../../utils/claimRoleDerivation';
-import { computePolylineFor } from '../../../utils/connectionPath';
-import { getPointOnPolyline } from '../../../utils/orthogonalRouting';
 
 const CONTAINER_PADDING = 10;
 const CONTAINER_TEXT_MAX_WIDTH = 260;
@@ -72,14 +71,10 @@ export function ArgumentShape({
   const isOrphanQualifier =
     element.argumentType === 'qualifier' && element.attachedTo === undefined;
 
-  const attachedCenter = useMemo(() => {
-    if (!isAttachedQualifier || !element.attachedTo) return null;
-    const parentConn = connections.find((c) => c.id === element.attachedTo!.connectionId);
-    if (!parentConn) return null;
-    const polyline = computePolylineFor(parentConn, elements, connections);
-    if (!polyline) return null;
-    return getPointOnPolyline(polyline, element.attachedTo.position);
-  }, [isAttachedQualifier, element.attachedTo, connections, elements]);
+  const attachedCenter = useMemo(
+    () => (isAttachedQualifier ? attachedQualifierCenter(element, elements, connections) : null),
+    [isAttachedQualifier, element, connections, elements],
+  );
 
   // Containers keep their text as a normal-element-sized block at top-left.
   const isContainer = element.isContainer === true && !isAttachedQualifier;
@@ -123,9 +118,8 @@ export function ArgumentShape({
   // back to label, falling back to "qualifier".
   if (isAttachedQualifier && attachedCenter) {
     const text = content || label || 'qualifier';
-    // Rough auto-size width: 7px per char + 16px padding, min 40px.
-    const qWidth = Math.max(40, text.length * 7 + 16);
-    const qHeight = 24;
+    const qWidth = qualifierWidth(text);
+    const qHeight = QUALIFIER_HEIGHT;
     return (
       <Group
         ref={shapeRef}

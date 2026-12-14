@@ -13,7 +13,7 @@ vi.mock('../store/toastStore', () => ({ useToastStore: { getState: () => ({ addT
 
 import { ApiError } from '../api/client';
 import type { MasterChange } from '../api/rounds';
-import { markChecked, startChangesPoll, stopChangesPoll, useMasterChanges } from './masterChanges';
+import { markChecked, refreshChanges, startChangesPoll, stopChangesPoll, useMasterChanges } from './masterChanges';
 
 vi.stubGlobal('window', new EventTarget());
 vi.stubGlobal('document', { visibilityState: 'visible' });
@@ -74,5 +74,37 @@ describe('master change marks', () => {
     await markChecked(changed);
     expect(toast).toHaveBeenCalledWith('error', expect.stringContaining('changed again'));
     expect(useMasterChanges.getState().byId.get('m1')).toEqual(again);
+  });
+
+  it('Checked on a mark that no longer exists (404) is quietly done', async () => {
+    api.getChanges.mockResolvedValueOnce({ changes: [changed] }).mockResolvedValue({ changes: [] });
+    api.checkChange.mockRejectedValue(new ApiError(404, 'no change to check'));
+    startChangesPoll(3, 7);
+    await flush();
+    await markChecked(changed);
+    expect(toast).not.toHaveBeenCalled();
+    expect(useMasterChanges.getState().changes).toEqual([]);
+  });
+
+  it('an older reply that lands after a newer one is dropped', async () => {
+    const replies: ((v: unknown) => void)[] = [];
+    api.getChanges.mockImplementation(() => new Promise((r) => replies.push(r)));
+    startChangesPoll(3, 7);
+    void refreshChanges();
+    replies[1]({ changes: [] });
+    await flush();
+    replies[0]({ changes: [changed] });
+    await flush();
+    expect(useMasterChanges.getState().changes).toEqual([]);
+  });
+
+  it('refreshChanges refetches for the followed diagram, and does nothing when none is followed', async () => {
+    api.getChanges.mockResolvedValue({ changes: [added] });
+    await refreshChanges();
+    expect(api.getChanges).not.toHaveBeenCalled();
+    startChangesPoll(3, 7);
+    await flush();
+    await refreshChanges();
+    expect(api.getChanges).toHaveBeenCalledTimes(2);
   });
 });

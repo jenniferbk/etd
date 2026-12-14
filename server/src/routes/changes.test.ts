@@ -168,3 +168,22 @@ describe('master change marks', () => {
     expect((await changes(adminToken)).body.changes.map((c: any) => [c.elementId, c.status])).toEqual([['m3', 'removed']]);
   });
 });
+
+describe('master change marks — erase', () => {
+  it('erasing a diagram deletes its starting points and checks and clears its settled master', async () => {
+    const s = await setup();
+    const d = await s.mk('Gone');
+    const rid = (await s.createRound({ name: 'R', diagramIds: [d], coderIds: [s.adminId] })).body.id as number;
+    await request(s.app).get(`/api/rounds/${rid}/diagrams/${d}/changes`).set(auth(s.adminToken));
+    s.db.prepare(`INSERT INTO coder_checks (round_id, diagram_id, user_id, element_id, reference_json) VALUES (?, ?, ?, 'm1', '{}')`)
+      .run(rid, d, s.adminId);
+    expect((await request(s.app).delete(`/api/rounds/${rid}/diagrams/${d}`).set(auth(s.adminToken))).status).toBe(204);
+    expect((await request(s.app).delete(`/api/diagrams/${d}`).set(auth(s.adminToken))).status).toBe(204);
+    expect((await request(s.app).delete(`/api/diagrams/${d}/permanent`).set(auth(s.adminToken))).status).toBe(204);
+    const count = (t: string) => (s.db.prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE diagram_id = ?`).get(d) as { n: number }).n;
+    expect(count('coder_baselines')).toBe(0);
+    expect(count('coder_checks')).toBe(0);
+    const rd = s.db.prepare('SELECT settled_json FROM round_diagrams WHERE diagram_id = ?').get(d) as { settled_json: string | null };
+    expect(rd.settled_json).toBeNull();
+  });
+});
