@@ -2,6 +2,7 @@ import { Group, Rect } from 'react-konva';
 import type { DiagramElement } from '../../../types';
 import { RING_COLOR } from '../../Rounds/reviewRows';
 import { useCanvasReview } from '../../Rounds/useCanvasReview';
+import { usePracticeMoves } from '../../Rounds/usePracticeMoves';
 import { REVIEW_RING_NAME } from '../../../utils/exportHideNodes';
 
 const RING_STROKE = 3;
@@ -12,15 +13,18 @@ interface ReviewRingsProps {
   elements: DiagramElement[];
 }
 
-/** In review mode, a green, orange or gray ring just outside each responsive
- *  move. Canvas-only: never hit by clicks, hidden from every export. */
+/** In review mode, and while coding a practice round, a green, orange or
+ *  gray ring just outside each responsive move. Canvas-only: never hit by
+ *  clicks, hidden from every export. */
 export function ReviewRings({ elements }: ReviewRingsProps) {
   const review = useCanvasReview();
-  if (!review) return null;
+  const practice = usePracticeMoves();
+  const moves = review?.moves ?? practice?.moves;
+  if (!moves) return null;
   const byId = new Map(elements.map((e) => [e.id, e]));
   return (
     <>
-      {review.moves.map((m) => {
+      {moves.map((m) => {
         const el = byId.get(m.moveId);
         if (!el) return null;
         return (

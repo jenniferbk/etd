@@ -39,6 +39,8 @@ const WIDTHS_KEY = 'etd.dataGridWidths';
 const MIN_WIDTH = 32;
 
 const VISIBLE: DataColumn[] = DATA_COLUMNS.filter((c) => !c.hidden);
+/** The extra column's header fill (a practice round's Others). */
+const EXTRA_FILL = '#EDE7F6';
 /** Excel character widths to pixels. */
 const toPx = (chars: number) => Math.round(chars * 7 + 10);
 
@@ -363,6 +365,8 @@ interface RowProps {
   /** Briefly filled after a jump from the diagram. */
   highlighted: boolean;
   permissions: Permissions | undefined;
+  /** The extra trailing column's cell for this row, when the grid has one. */
+  extra?: { text: string; title?: string };
   actions: Omit<Ctx, 'codebook' | 'vocab' | 'pendingType'> & {
     startEdit: (key: string, col: DataColumnKey) => void;
     /** Closes the editor; `refocus` returns keyboard focus to the cell. */
@@ -395,7 +399,7 @@ function rowAt(offsets: number[], y: number): number {
   return Math.max(0, lo);
 }
 
-const GridRow = memo(function GridRow({ row, seq, editingCol, pendingType, codebook, vocab, highlighted, permissions, actions }: RowProps) {
+const GridRow = memo(function GridRow({ row, seq, editingCol, pendingType, codebook, vocab, highlighted, permissions, actions, extra }: RowProps) {
   const ctx: Ctx = { ...actions, codebook, vocab, pendingType };
   const key = rowKey(row);
   const continuation = !row.firstOfGroup;
@@ -478,8 +482,29 @@ const GridRow = memo(function GridRow({ row, seq, editingCol, pendingType, codeb
           </td>
         );
       })}
+      {extra && (
+        <td
+          title={extra.title}
+          className="px-1! py-0.5! align-top text-[12px] leading-[16px]"
+          style={{
+            borderTop: `1px solid ${rule}`,
+            borderRight: `1px solid ${GRIDLINE}`,
+            whiteSpace: 'pre-wrap',
+            overflowWrap: 'anywhere',
+            background: highlighted ? FOCUS_FILL : '#FFFFFF',
+          }}
+        >
+          {extra.text}
+        </td>
+      )}
     </tr>
   );
+}, (a, b) => {
+  // The extra cell is a fresh object each render: compare its text instead.
+  const { extra: ea, ...ra } = a;
+  const { extra: eb, ...rb } = b;
+  if (ea?.text !== eb?.text || ea?.title !== eb?.title) return false;
+  return (Object.keys(ra) as (keyof typeof ra)[]).every((k) => ra[k] === rb[k]);
 });
 
 // ---- grid
@@ -498,9 +523,19 @@ export interface DataGridProps {
   focusRow?: { index: number; nonce: number };
   /** The open diagram's edit permissions; absent = everything allowed (the library Data view). */
   permissions?: Permissions;
+  /** A read-only column after the others (a practice round's other coders' codes). */
+  extraColumn?: ExtraColumn;
 }
 
-export function DataGrid({ rows, seqs, codebook, onEdit, onOpen, speaker, focusRow, permissions }: DataGridProps) {
+export interface ExtraColumn {
+  /** Header row 1 (group) and row 2 (column) labels. */
+  group: string;
+  header: string;
+  width: number;
+  cell: (row: DataRow) => { text: string; title?: string };
+}
+
+export function DataGrid({ rows, seqs, codebook, onEdit, onOpen, speaker, focusRow, permissions, extraColumn }: DataGridProps) {
   const [widths, setWidths] = useState<Record<string, number>>(loadWidths);
   // The open editor is tracked by row identity, never by index, so rows
   // shifting under it (live edits, reload, filters) can't retarget it.
@@ -607,7 +642,7 @@ export function DataGrid({ rows, seqs, codebook, onEdit, onOpen, speaker, focusR
   }, [focusNonce]);
 
   const widthOf = useCallback((c: DataColumn) => widths[c.key] ?? toPx(c.width), [widths]);
-  const totalWidth = VISIBLE.reduce((n, c) => n + widthOf(c), 0);
+  const totalWidth = VISIBLE.reduce((n, c) => n + widthOf(c), 0) + (extraColumn?.width ?? 0);
 
   const setPending = useCallback((moveId: string, type: 'question' | 'other' | null) => {
     setPendingState((p) => {
@@ -698,10 +733,11 @@ export function DataGrid({ rows, seqs, codebook, onEdit, onOpen, speaker, focusR
       highlighted={flashKey !== null && flashKey === rowKey(rows[i])}
       permissions={permissions}
       actions={actions}
+      extra={extraColumn?.cell(rows[i])}
     />
   );
   const spacer = (h: number, key: string) =>
-    h > 0 ? <tr key={key} aria-hidden="true" style={{ height: h }}><td colSpan={VISIBLE.length} /></tr> : null;
+    h > 0 ? <tr key={key} aria-hidden="true" style={{ height: h }}><td colSpan={VISIBLE.length + (extraColumn ? 1 : 0)} /></tr> : null;
   const before = editRow !== null && editRow < start ? editRow : null;
   const after = editRow !== null && editRow >= end ? editRow : null;
 
@@ -720,6 +756,7 @@ export function DataGrid({ rows, seqs, codebook, onEdit, onOpen, speaker, focusR
     >
       <colgroup>
         {VISIBLE.map((c) => <col key={c.key} style={{ width: widthOf(c) }} />)}
+        {extraColumn && <col style={{ width: extraColumn.width }} />}
       </colgroup>
       <thead ref={thead}>
         <tr style={{ height: HEADER_ROW1_H }}>
@@ -743,6 +780,14 @@ export function DataGrid({ rows, seqs, codebook, onEdit, onOpen, speaker, focusR
               </th>
             );
           })}
+          {extraColumn && (
+            <th
+              className="px-1! text-left text-[12px] font-bold whitespace-nowrap"
+              style={{ background: EXTRA_FILL, position: 'sticky', top: 0, zIndex: 3, height: HEADER_ROW1_H }}
+            >
+              {extraColumn.group}
+            </th>
+          )}
         </tr>
         <tr>
           {VISIBLE.map((col) => {
@@ -781,6 +826,20 @@ export function DataGrid({ rows, seqs, codebook, onEdit, onOpen, speaker, focusR
               </th>
             );
           })}
+          {extraColumn && (
+            <th
+              className="px-1! pb-0.5! text-left align-bottom text-[12px] font-bold leading-[15px]"
+              style={{
+                background: EXTRA_FILL,
+                position: 'sticky',
+                top: HEADER_ROW1_H,
+                zIndex: 3,
+                borderBottom: `1px solid ${RULE_GROUP}`,
+              }}
+            >
+              {extraColumn.header}
+            </th>
+          )}
         </tr>
       </thead>
       <tbody ref={tbody}>

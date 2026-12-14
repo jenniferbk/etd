@@ -30,6 +30,7 @@ import { useDiagramMode, usePermissions } from './store/roundStore';
 import { startCodingSync } from './rounds/codingSync';
 import { ReviewTable } from './components/Rounds/ReviewTable';
 import { ReviewPanel } from './components/Rounds/ReviewPanel';
+import { usePracticeColumn } from './components/Rounds/usePracticeColumn';
 import { useReviewLoader, useSelectedReviewMove } from './components/Rounds/useCanvasReview';
 
 // hasWork: true when the canvas currently holds anything worth protecting
@@ -54,7 +55,10 @@ function SelectionPanel() {
 
 function DiagramDataView({ coding }: { coding: boolean }) {
   // A coding copy's grid edits only the coder's codes: no Export all / Import.
-  return <DataView source={useStoreDataSource()} permissions={usePermissions()} transfer={!coding} />;
+  // In a practice round it also shows the other coders' codes.
+  return (
+    <DataView source={useStoreDataSource()} permissions={usePermissions()} transfer={!coding} extraColumn={usePracticeColumn()} />
+  );
 }
 
 function App() {

@@ -9,6 +9,7 @@ import { ImageUpload } from './ImageUpload';
 import { CodePicker } from './CodePicker';
 import { useDiagramMode, usePermissions } from '../../store/roundStore';
 import { CodingNoteFields } from '../Rounds/CodingNoteFields';
+import { OthersCodes } from '../Rounds/OthersCodes';
 import { useImagePaste } from '../../hooks/useImagePaste';
 import { requiredWidthForImage } from '../../utils/imageLayout';
 import { straightenRouting } from '../../utils/orthogonalRouting';
@@ -512,6 +513,7 @@ export function PropertiesPanel() {
                 />
               </fieldset>
               {coding && isSupportElement(selectedElement) && <CodingNoteFields moveId={selectedElement.id} />}
+              {coding && isSupportElement(selectedElement) && <OthersCodes moveId={selectedElement.id} />}
               <fieldset disabled={!perms.content} className="contents">
               {isSupportElement(selectedElement) && (
                 <div className="flex flex-col gap-1.5">

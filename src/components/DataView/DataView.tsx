@@ -8,7 +8,7 @@ import type { ComponentGroup } from '../../data/types';
 import { useCloudStore } from '../../store/cloudStore';
 import { useToastStore } from '../../store/toastStore';
 import { buildExportWorkbook, exportFileName } from '../../data/xlsx/exportWorkbook';
-import { DataGrid } from './DataGrid';
+import { DataGrid, type ExtraColumn } from './DataGrid';
 import type { Permissions } from '../../rounds/modes';
 import { DataToolbar, type SortState } from './DataToolbar';
 import { ImportDialog } from './ImportDialog';
@@ -23,12 +23,14 @@ const openCodebook = () => {
 };
 
 /** The Data view: toolbar, then the grid of component groups (spec §3–§4). */
-export function DataView({ source, permissions, transfer = true }: {
+export function DataView({ source, permissions, transfer = true, extraColumn }: {
   source: DataSource;
   /** The open diagram's edit permissions (its Data view only); absent = everything allowed. */
   permissions?: Permissions;
   /** Show Export all and Import (not in a coding copy). */
   transfer?: boolean;
+  /** A read-only trailing column (a practice round's other coders' codes). */
+  extraColumn?: ExtraColumn;
 }) {
   const { inputs, codebook, applyEdits, openElement, reload } = source;
   const [filter, setFilter] = useState<GroupFilter>({});
@@ -198,6 +200,7 @@ export function DataView({ source, permissions, transfer = true }: {
         speaker={speaker}
         focusRow={focusRow}
         permissions={permissions}
+        extraColumn={extraColumn}
       />
     );
   }
