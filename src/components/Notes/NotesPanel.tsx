@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { PanelRightClose, StickyNote } from 'lucide-react';
 import { useDiagramStore } from '../../store';
 import { useAuthStore } from '../../api/authStore';
-import { useDiagramMode } from '../../store/roundStore';
+import { useDiagramMode, usePermissions } from '../../store/roundStore';
 import { confirmAsync } from '../../store/confirmStore';
 import { theme } from '../../utils/theme';
 import { describeAnchor, resolveAnchor, selectionAnchor } from '../../utils/noteAnchors';
@@ -27,6 +27,8 @@ export function NotesPanel() {
   const displayName = useAuthStore((s) => s.user?.displayName);
   // Shared analytic notes are hidden in a coding copy (spec §3.5).
   const coding = useDiagramMode() === 'coding';
+  // An archived diagram's notes are read-only (the server refuses changes).
+  const { notes: canEditNotes } = usePermissions();
 
   const selection = useMemo(
     () => selectionAnchor(selectedIds, elements, connections),
@@ -72,6 +74,7 @@ export function NotesPanel() {
       }}
       onSave={(text) => updateNoteText(note.id, text)}
       onDelete={() => void handleDelete(note)}
+      readOnly={!canEditNotes}
     />
   );
 
@@ -120,7 +123,7 @@ export function NotesPanel() {
         </button>
       </div>
 
-      <NoteComposer selection={selection} selectionLabel={selectionLabel} onAdd={handleAdd} />
+      {canEditNotes && <NoteComposer selection={selection} selectionLabel={selectionLabel} onAdd={handleAdd} />}
 
       <div className="flex-1 overflow-y-auto">
         {notes.length === 0 && (

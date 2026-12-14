@@ -11,9 +11,11 @@ interface NoteRowProps {
   onSelectAnchor: () => void;
   onSave: (text: string) => void;
   onDelete: () => void;
+  /** No edit or delete (an archived diagram is read-only). */
+  readOnly?: boolean;
 }
 
-export function NoteRow({ note, resolved, onSelectAnchor, onSave, onDelete }: NoteRowProps) {
+export function NoteRow({ note, resolved, onSelectAnchor, onSave, onDelete, readOnly = false }: NoteRowProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(note.text);
 
@@ -53,7 +55,7 @@ export function NoteRow({ note, resolved, onSelectAnchor, onSave, onDelete }: No
             {resolved.status === 'detached' ? DETACHED_LABEL : 'General'}
           </span>
         )}
-        {!editing && (
+        {!editing && !readOnly && (
           <span className="flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
             <button type="button" onClick={startEdit} aria-label="Edit note" className="p-1 rounded" style={{ color: theme.sidebar.textSecondary }}>
               <Pencil size={13} />

@@ -105,6 +105,16 @@ describe('archive', () => {
     expect(after.body.snapshot.elements[0].content).toBe('M');
   });
 
+  it('Save (checkpoint) on an archived diagram is refused and adds no version', async () => {
+    const { app, adminToken, mk, archive } = await setup();
+    const id = await mk('Old');
+    await archive(id);
+    const before = (await request(app).get(`/api/diagrams/${id}/versions`).set(auth(adminToken))).body.length;
+    const r = await request(app).post(`/api/diagrams/${id}/checkpoint`).set(auth(adminToken));
+    expect([r.status, r.body]).toEqual([423, { error: 'diagram is archived', diagramId: id, title: 'Old' }]);
+    expect((await request(app).get(`/api/diagrams/${id}/versions`).set(auth(adminToken))).body.length).toBe(before);
+  });
+
   it('archive and unarchive notify open live sessions', async () => {
     const { mk, archive, unarchive } = await setup();
     const id = await mk('Old');

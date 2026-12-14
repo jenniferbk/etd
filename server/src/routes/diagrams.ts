@@ -602,6 +602,11 @@ export function diagramRoutes(db: Db, live: LiveRooms): Router {
   router.post('/diagrams/:id/checkpoint', (req, res) => {
     const row = getDiagramForMember(req, res);
     if (!row) return;
+    // Save writes a version; an archived diagram is read-only.
+    if (row.archived_at !== null) {
+      res.status(423).json(archivedBody(row.id, row.title));
+      return;
+    }
     const versionId = live.checkpoint(row.id, req.user!.id);
     res.json({ currentVersionId: versionId ?? row.current_version_id });
   });
