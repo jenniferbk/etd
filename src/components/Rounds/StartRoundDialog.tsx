@@ -13,12 +13,14 @@ interface StartRoundDialogProps {
   onClose: () => void;
   /** Called with the new round once the server has created it. */
   onCreated: (round: RoundSummary) => void;
+  /** Start a practice round (coders see each other's codes while coding). */
+  practice?: boolean;
 }
 
 /** "Start a round": a name, the vetted diagrams to code, and the coders.
  *  Rendered only while open, so every open starts fresh. Visual conventions
  *  mirror NewGroupDialog. */
-export function StartRoundDialog({ groupId, onClose, onCreated }: StartRoundDialogProps) {
+export function StartRoundDialog({ groupId, onClose, onCreated, practice = false }: StartRoundDialogProps) {
   const userId = useAuthStore((s) => s.user?.id ?? null);
   const [name, setName] = useState('');
   const [candidates, setCandidates] = useState<RoundCandidate[] | null>(null);
@@ -68,6 +70,7 @@ export function StartRoundDialog({ groupId, onClose, onCreated }: StartRoundDial
         name: name.trim(),
         diagramIds: [...diagramIds],
         coderIds: [...coderIds],
+        ...(practice ? { practice: true } : {}),
       });
       onCreated(round);
       onClose();
@@ -91,7 +94,7 @@ export function StartRoundDialog({ groupId, onClose, onCreated }: StartRoundDial
     <Modal
       open
       onClose={onClose}
-      title="Start a round"
+      title={practice ? 'Start a practice round' : 'Start a round'}
       size="md"
       initialFocus="primary"
       footer={
@@ -113,7 +116,7 @@ export function StartRoundDialog({ groupId, onClose, onCreated }: StartRoundDial
             className="px-4! py-2! rounded-lg text-sm font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             style={{ backgroundColor: theme.button.primary.bg, color: theme.button.primary.text }}
           >
-            {busy ? 'Starting…' : 'Start round'}
+            {busy ? 'Starting…' : practice ? 'Start practice round' : 'Start round'}
           </button>
         </>
       }

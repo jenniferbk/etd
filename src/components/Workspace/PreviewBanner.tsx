@@ -37,7 +37,9 @@ export function PreviewBanner() {
     if (finalized) {
       const ok = await confirmAsync({
         title: 'Restore this version?',
-        message: `This diagram was finalized in "${finalized.roundName}". Restoring an older version may undo its consensus codes.`,
+        message: finalized.practice
+          ? `This diagram was finalized in the practice round "${finalized.roundName}". Restoring an older version may undo its practice consensus codes.`
+          : `This diagram was finalized in "${finalized.roundName}". Restoring an older version may undo its consensus codes.`,
         confirmLabel: 'Restore',
       });
       if (!ok) return;

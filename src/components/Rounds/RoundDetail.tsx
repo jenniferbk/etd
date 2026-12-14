@@ -16,6 +16,7 @@ import { theme } from '../../utils/theme';
 import { relativeTime } from '../../utils/relativeTime';
 import { openLibraryDiagram } from '../Workspace/openLibraryDiagram';
 import { NameModal } from '../Workspace/NameModal';
+import { PracticeTag } from './PracticeTag';
 import {
   STATE_LABELS, backToCodingMessage, coderStatusLabel, everyoneSubmitted, membersNotInRound, reopenMessage, startReviewMessage,
   unsubmittedNames,
@@ -209,7 +210,10 @@ export function RoundDetail({ groupId, round, onBack, onChanged }: RoundDetailPr
       </button>
       <div className="flex flex-wrap items-start gap-3 mb-6!">
         <div className="flex-1 min-w-0">
-          <h2 className="text-base font-semibold" style={{ color: theme.sidebar.text }}>{round.name}</h2>
+          <h2 className="text-base font-semibold flex items-center gap-2" style={{ color: theme.sidebar.text }}>
+            {round.name}
+            {round.practice && <PracticeTag />}
+          </h2>
           <p className="text-sm mt-1!" style={muted}>
             started{round.createdBy ? ` by ${round.createdBy}` : ''} · {relativeTime(round.createdAt)}
           </p>

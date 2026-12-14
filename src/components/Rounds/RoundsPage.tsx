@@ -7,6 +7,7 @@ import { theme } from '../../utils/theme';
 import { relativeTime } from '../../utils/relativeTime';
 import { RoundDetail } from './RoundDetail';
 import { StartRoundDialog } from './StartRoundDialog';
+import { PracticeTag } from './PracticeTag';
 import { STATE_LABELS, roundCountsLabel } from './roundLabels';
 
 interface RoundsPageProps {
@@ -20,7 +21,8 @@ export function RoundsPage({ groupId }: RoundsPageProps) {
   const [rounds, setRounds] = useState<RoundSummary[] | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [startOpen, setStartOpen] = useState(false);
+  /** Which Start dialog is open: a normal or a practice round. */
+  const [startOpen, setStartOpen] = useState<'normal' | 'practice' | null>(null);
   const requestSeq = useRef(0);
 
   /** `quiet` reloads in place (after an action) instead of showing "Loading". */
@@ -93,10 +95,20 @@ export function RoundsPage({ groupId }: RoundsPageProps) {
           </h2>
           <p className="text-sm mt-1!" style={muted}>
             In a coding round, each coder codes the same vetted diagrams on their own; then the group reviews them together.
+            {' '}In a practice round, coders see each other's codes while they code.
           </p>
         </div>
         <button
-          onClick={() => setStartOpen(true)}
+          onClick={() => setStartOpen('practice')}
+          className="px-4! py-2! rounded-lg text-sm font-medium transition-colors"
+          style={secondaryButtonStyle}
+          onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = theme.button.secondary.bgHover; }}
+          onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = theme.button.secondary.bg; }}
+        >
+          Start a practice round
+        </button>
+        <button
+          onClick={() => setStartOpen('normal')}
           className="px-4! py-2! rounded-lg text-sm font-medium transition-colors"
           style={{ backgroundColor: theme.button.primary.bg, color: theme.button.primary.text }}
           onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = theme.button.primary.bgHover; }}
@@ -143,7 +155,10 @@ export function RoundsPage({ groupId }: RoundsPageProps) {
               onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = theme.sidebar.hover; }}
               onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; }}
             >
-              <span className="text-sm font-semibold truncate" style={{ color: theme.sidebar.text }}>{r.name}</span>
+              <span className="flex items-center gap-2 min-w-0">
+                <span className="text-sm font-semibold truncate" style={{ color: theme.sidebar.text }}>{r.name}</span>
+                {r.practice && <PracticeTag />}
+              </span>
               <span className="text-xs" style={muted}>
                 started{r.createdBy ? ` by ${r.createdBy}` : ''} · {relativeTime(r.createdAt)} · {roundCountsLabel(r)}
               </span>
@@ -166,7 +181,8 @@ export function RoundsPage({ groupId }: RoundsPageProps) {
       {startOpen && (
         <StartRoundDialog
           groupId={groupId}
-          onClose={() => setStartOpen(false)}
+          practice={startOpen === 'practice'}
+          onClose={() => setStartOpen(null)}
           onCreated={(round) => {
             // Show the new round's progress at once; the reload below catches up.
             setRounds((prev) => [round, ...(prev ?? []).filter((r) => r.id !== round.id)]);

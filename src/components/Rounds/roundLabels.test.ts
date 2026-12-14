@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { RoundDiagram, RoundSummary } from '../../api/rounds';
 import {
   badgeText, coderStatusLabel, everyoneSubmitted, finalizeMessage, membersNotInRound, reopenMessage, roundCountsLabel,
-  backToCodingMessage, startReviewMessage, uncodedSubmitMessage, unsubmittedNames,
+  backToCodingMessage, practiceCodingText, startReviewMessage, uncodedSubmitMessage, unsubmittedNames,
 } from './roundLabels';
 
 const diagram = (over: Partial<RoundDiagram> = {}): RoundDiagram => ({
@@ -145,5 +145,16 @@ describe('membersNotInRound', () => {
       { id: 4, email: 'd@example.invalid', displayName: 'Dee', role: 'admin' as const },
     ];
     expect(membersNotInRound(members, round()).map((m) => m.id)).toEqual([3, 4]);
+  });
+});
+
+describe('practice labels', () => {
+  it('finalize names the practice label for a practice round', () => {
+    expect(finalizeMessage('Ep 4', 'Week 1', 0, true)).toContain('("Practice consensus: Week 1")');
+    expect(finalizeMessage('Ep 4', 'Week 1', 0)).toContain('("Consensus: Week 1")');
+  });
+
+  it('the practice coding banner text', () => {
+    expect(practiceCodingText('Week 1')).toBe('Practice round "Week 1": everyone\'s codes are visible to the group.');
   });
 });

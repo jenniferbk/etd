@@ -5,6 +5,7 @@ import { useToastStore } from '../../store/toastStore';
 import { useRoundStore } from '../../store/roundStore';
 import { confirmAsync } from '../../store/confirmStore';
 import { theme } from '../../utils/theme';
+import { PracticeTag } from './PracticeTag';
 import { openLibraryDiagram } from '../Workspace/openLibraryDiagram';
 import { uncodedSubmitMessage } from './roundLabels';
 
@@ -144,8 +145,9 @@ export function MyCodingPage({ groupId }: MyCodingPageProps) {
                   <p className="text-sm font-semibold truncate" style={{ color: theme.sidebar.text }}>
                     {item.title}
                   </p>
-                  <p className="text-xs mt-0.5!" style={muted}>
+                  <p className="text-xs mt-0.5! flex items-center gap-1.5" style={muted}>
                     {item.roundName} · {item.coded} of {item.total} moves coded
+                    {item.practice && <PracticeTag />}
                   </p>
                 </div>
                 <span className="text-sm whitespace-nowrap" style={muted}>{stateLabel(item)}</span>

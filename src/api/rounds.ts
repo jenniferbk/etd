@@ -13,14 +13,16 @@ export interface RoundDiagram {
 }
 export interface RoundSummary {
   id: number; name: string; createdAt: string; createdBy: string; coders: RoundCoder[]; diagrams: RoundDiagram[];
+  /** Practice round: coders see each other's codes while coding. */
+  practice: boolean;
 }
 export interface RoundContext {
   /** The diagram's open round. */
   current: {
     roundId: number; roundName: string; state: 'coding' | 'review'; locked: boolean; unlockedBy: string | null;
-    isCoder: boolean; submitted: boolean;
+    isCoder: boolean; submitted: boolean; practice: boolean;
   } | null;
-  lastFinalized: { roundId: number; roundName: string; finalizedAt: string } | null;
+  lastFinalized: { roundId: number; roundName: string; finalizedAt: string; practice: boolean } | null;
   /** The diagram's current version, so one light poll detects unlock-to-fix edits. */
   currentVersionId: number;
 }
@@ -29,7 +31,7 @@ export interface LayerCode {
 }
 export interface MyCodingItem {
   roundId: number; roundName: string; diagramId: number; title: string; state: 'coding' | 'review';
-  coded: number; total: number; submitted: boolean;
+  coded: number; total: number; submitted: boolean; practice: boolean;
 }
 export interface ConsensusRow {
   moveId: string; supportType: SupportType | null; category: string | null; subtype: string | null;
@@ -49,7 +51,12 @@ export interface RoundExport {
     orphanCodes: (LayerCode & { userId: number })[];
   }[];
 }
-export interface NewRound { name: string; diagramIds: number[]; coderIds: number[] }
+export interface NewRound { name: string; diagramIds: number[]; coderIds: number[]; practice?: boolean }
+/** Every coder's layer for one diagram of a practice round (GET …/codes). */
+export interface RoundCodes {
+  coders: ReviewState['coders'];
+  codes: (LayerCode & { userId: number })[];
+}
 export interface RoundCandidate { diagramId: number; title: string }
 /** A consensus pick; a null type is an explicit blank. */
 export interface ConsensusCode { supportType: SupportType | null; category: string | null; subtype: string | null }
@@ -113,6 +120,9 @@ export const startReview = (rid: number, did: number) =>
 /** Back to coding: undoes Start review (codes kept; submissions and consensus picks cleared). */
 export const backToCoding = (rid: number, did: number) =>
   api<void>(`${roundDiagram(rid, did)}/review`, { method: 'DELETE' });
+
+/** Practice rounds only: every coder's codes while coding. */
+export const getRoundCodes = (rid: number, did: number) => api<RoundCodes>(`${roundDiagram(rid, did)}/codes`);
 
 export const getReview = (rid: number, did: number) => api<ReviewState>(`${roundDiagram(rid, did)}/review`);
 

@@ -21,8 +21,9 @@ import { useToastStore } from '../../store/toastStore';
 import { theme } from '../../utils/theme';
 import { openLibraryDiagram } from '../Workspace/openLibraryDiagram';
 import { disagreementOrder, stepDisagreement } from './reviewRows';
-import { backToCodingMessage, finalizeMessage, startReviewMessage, uncodedSubmitMessage, unsubmittedNames } from './roundLabels';
+import { backToCodingMessage, finalizeMessage, practiceCodingText, startReviewMessage, uncodedSubmitMessage, unsubmittedNames } from './roundLabels';
 import { useCanvasReview } from './useCanvasReview';
+import { PracticeTag } from './PracticeTag';
 
 const buttonClass =
   'px-3 py-1.5 text-sm font-medium rounded-lg transition-colors flex-shrink-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-50 disabled:cursor-not-allowed';
@@ -96,10 +97,11 @@ export function RoundBanner() {
       ? current
       : null;
     const finalized = context?.lastFinalized;
-    const roundName = open?.roundName
-      ?? (finalized && finalized.roundId === viewReviewRoundId ? finalized.roundName : null);
+    const viewedFinalized = finalized && finalized.roundId === viewReviewRoundId ? finalized : null;
+    const roundName = open?.roundName ?? viewedFinalized?.roundName ?? null;
+    const practice = open?.practice ?? viewedFinalized?.practice ?? false;
     return (
-      <ReviewBar roundName={roundName} open={open} diagramId={diagramId} title={title}>
+      <ReviewBar roundName={roundName} practice={practice} open={open} diagramId={diagramId} title={title}>
         {open && lockControls(open)}
       </ReviewBar>
     );
@@ -148,6 +150,7 @@ export function RoundBanner() {
       <Bar
         icon={<Lock size={16} style={{ color: theme.colors.warning, flexShrink: 0 }} aria-hidden />}
         message={`Locked for coding in "${current.roundName}".`}
+        practice={current.practice}
       >
         {lockControls(current)}
         {startReviewButton}
@@ -160,6 +163,7 @@ export function RoundBanner() {
     <Bar
       icon={<LockOpen size={16} style={{ color: theme.colors.warning, flexShrink: 0 }} aria-hidden />}
       message={unlockedText(current)}
+      practice={current.practice}
     >
       {lockControls(current)}
       {startReviewButton}
@@ -189,8 +193,9 @@ async function freshFinalCodes(roundId: number, diagramId: number): Promise<{ co
 /** The review's banner: the summary; on the diagram Prev / Next, which pan
  *  to each disagreement in reading order (the table has its own); and, in
  *  the open review only, Finalize. */
-function ReviewBar({ roundName, open, diagramId, title, children }: {
+function ReviewBar({ roundName, practice, open, diagramId, title, children }: {
   roundName: string | null;
+  practice: boolean;
   /** The diagram's open review; null for a finalized review (read-only). */
   open: NonNullable<RoundContext['current']> | null;
   diagramId: number;
@@ -227,7 +232,7 @@ function ReviewBar({ roundName, open, diagramId, title, children }: {
       const { codes, uncoded } = await freshFinalCodes(open.roundId, diagramId);
       const ok = await confirmAsync({
         title: 'Finalize',
-        message: finalizeMessage(title, open.roundName, uncoded),
+        message: finalizeMessage(title, open.roundName, uncoded, open.practice),
         confirmLabel: 'Finalize',
       });
       if (!ok) return;
@@ -286,6 +291,7 @@ function ReviewBar({ roundName, open, diagramId, title, children }: {
     <Bar
       icon={<Users size={16} style={{ color: theme.sidebar.accent, flexShrink: 0 }} aria-hidden />}
       message={parts.join(' ')}
+      practice={practice}
     >
       {onDiagram && review && (
         <>
@@ -411,7 +417,10 @@ function CodingBar({ current, diagramId, title }: {
   return (
     <Bar
       icon={<PencilLine size={16} style={{ color: theme.sidebar.accent, flexShrink: 0 }} aria-hidden />}
-      message={`You're coding this for "${current.roundName}". Only your own codes are shown.`}
+      message={current.practice
+        ? practiceCodingText(current.roundName)
+        : `You're coding this for "${current.roundName}". Only your own codes are shown.`}
+      practice={current.practice}
     >
       <span
         className="text-xs flex-shrink-0"
@@ -441,7 +450,9 @@ function CodingBar({ current, diagramId, title }: {
 }
 
 /** The banner row: icon, message, then the buttons. */
-function Bar({ icon, message, children }: { icon: ReactNode; message: string; children?: ReactNode }) {
+function Bar({ icon, message, practice = false, children }: {
+  icon: ReactNode; message: string; practice?: boolean; children?: ReactNode;
+}) {
   return (
     <div
       role="status"
@@ -454,6 +465,7 @@ function Bar({ icon, message, children }: { icon: ReactNode; message: string; ch
       }}
     >
       {icon}
+      {practice && <PracticeTag />}
       <p className="text-sm flex-1" style={{ color: theme.sidebar.text }}>{message}</p>
       {children}
     </div>

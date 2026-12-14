@@ -43,6 +43,11 @@ export function startReviewMessage(title: string, notSubmitted: string[]): strin
   return `Not everyone has submitted (${notSubmitted.join(', ')}). Start review anyway? Their current codes will count and freeze.`;
 }
 
+/** The coding banner in a practice round. */
+export function practiceCodingText(roundName: string): string {
+  return `Practice round "${roundName}": everyone's codes are visible to the group.`;
+}
+
 /** Back to coding's confirmation (undoes Start review). */
 export function backToCodingMessage(title: string): string {
   return `Send ${title} back to coding? Everyone's codes stay and can be changed again. `
@@ -50,9 +55,9 @@ export function backToCodingMessage(title: string): string {
 }
 
 /** Finalize's confirmation; `uncoded` counts coded moves that end as Action. */
-export function finalizeMessage(title: string, round: string, uncoded: number): string {
+export function finalizeMessage(title: string, round: string, uncoded: number, practice = false): string {
   const message = `Finalize ${title}? Consensus codes are written into the diagram as one version `
-    + `("Consensus: ${round}") and the diagram unlocks.`;
+    + `("${practice ? 'Practice consensus' : 'Consensus'}: ${round}") and the diagram unlocks.`;
   if (uncoded === 0) return message;
   const moves = uncoded === 1
     ? '1 responsive move has no consensus code'
