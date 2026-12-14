@@ -26,7 +26,7 @@ import { useCollabStore, type ChatMessage, type Summon } from './collabStore';
 import { currentView } from './viewport';
 import { readEventStream } from './sse';
 import { setReplaceHandler } from './replaceGuard';
-import { applyDocToStore, docFromState, docFromStore } from './storeBridge';
+import { applyDocToStore, docFromState, docFromStore, isApplyingRemoteDoc } from './storeBridge';
 import { SyncEngine } from './syncEngine';
 
 const SEND_DELAY_MS = 120;
@@ -112,7 +112,10 @@ export class LiveSession {
           s.episode === prev.episode
         ) return;
         this.local = docFromState(s);
-        this.thumbDirty = true;
+        // Only this tab's own edits (not teammates' ops, not the load on
+        // joining): the editing tab updates the thumbnail, so every other tab
+        // doesn't redraw the whole stage for each teammate edit.
+        if (!isApplyingRemoteDoc() && !this.ownLoad) this.thumbDirty = true;
         this.scheduleSend();
         this.updateStatus();
       }),
@@ -520,6 +523,8 @@ export class LiveSession {
 
   private async sendThumbnail(): Promise<void> {
     if (this.detached || !this.thumbDirty || useCloudStore.getState().preview !== null) return;
+    // A background tab waits (it stays dirty) instead of redrawing unseen.
+    if (typeof document !== 'undefined' && document.hidden) return;
     const thumbnail = captureThumbnail();
     if (!thumbnail) return;
     this.thumbDirty = false;
