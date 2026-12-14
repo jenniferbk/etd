@@ -1,8 +1,10 @@
 import { Group, Rect, Text, Line } from 'react-konva';
 import type Konva from 'konva';
 import type { DiagramElement, ArgumentElement, TeacherSupportElement, SupportElement, Connection } from '../../../types';
-import { COLORS, getTeacherSupportColors, getSupportColors } from '../../../utils/colors';
+import { COLORS } from '../../../utils/colors';
 import { counterclaimSlash } from '../../../utils/connectionPath';
+import { useDiagramStore } from '../../../store';
+import { supportLegendItem, type LegendItem } from './legendItems';
 
 interface LegendProps {
   elements: DiagramElement[];
@@ -11,17 +13,10 @@ interface LegendProps {
   onDragEnd: (position: { x: number; y: number }) => void;
 }
 
-interface LegendItem {
-  label: string;
-  color: string;
-  fill?: string;
-  isDashed?: boolean;
-  isCloud?: boolean;
-  isEllipse?: boolean;
-  isLine?: boolean;
-}
 
 export function Legend({ elements, connections, position, onDragEnd }: LegendProps) {
+  // Responsive-move swatches follow the diagram's element styles.
+  const styleConfig = useDiagramStore((s) => s.styleConfig);
   // Analyze elements to determine which legend items to show
   const legendItems: LegendItem[] = [];
 
@@ -94,56 +89,12 @@ export function Legend({ elements, connections, position, onDragEnd }: LegendPro
     });
   }
 
-  // Add teacher support types
-  if (usedTeacherSupport.has('action')) {
-    const colors = getTeacherSupportColors('action');
-    legendItems.push({
-      label: 'Teacher Action',
-      color: colors.border,
-      isEllipse: true,
-    });
+  // Responsive moves, drawn as the diagram draws them.
+  for (const type of ['action', 'question', 'other'] as const) {
+    if (usedTeacherSupport.has(type)) legendItems.push(supportLegendItem(type, 'teacher', styleConfig));
   }
-  if (usedTeacherSupport.has('question')) {
-    const colors = getTeacherSupportColors('question');
-    legendItems.push({
-      label: 'Teacher Question',
-      color: colors.border,
-      fill: colors.fill,
-    });
-  }
-  if (usedTeacherSupport.has('other')) {
-    const colors = getTeacherSupportColors('other');
-    legendItems.push({
-      label: 'Teacher Other',
-      color: colors.border,
-      fill: colors.fill,
-    });
-  }
-
-  // Add student support types
-  if (usedStudentSupport.has('action')) {
-    const colors = getSupportColors('action', 'student');
-    legendItems.push({
-      label: 'Student Action',
-      color: colors.border,
-      isEllipse: true,
-    });
-  }
-  if (usedStudentSupport.has('question')) {
-    const colors = getSupportColors('question', 'student');
-    legendItems.push({
-      label: 'Student Question',
-      color: colors.border,
-      fill: colors.fill,
-    });
-  }
-  if (usedStudentSupport.has('other')) {
-    const colors = getSupportColors('other', 'student');
-    legendItems.push({
-      label: 'Student Other',
-      color: colors.border,
-      fill: colors.fill,
-    });
+  for (const type of ['action', 'question', 'other'] as const) {
+    if (usedStudentSupport.has(type)) legendItems.push(supportLegendItem(type, 'student', styleConfig));
   }
 
   // Add info box if used
@@ -230,9 +181,10 @@ export function Legend({ elements, connections, position, onDragEnd }: LegendPro
                 <Line
                   points={generateEllipsePoints(padding + swatchWidth / 2, swatchHeight / 2, swatchWidth / 2 - 2, swatchHeight / 2 - 2)}
                   closed
-                  fill="#FFFFFF"
+                  fill={item.fill || '#FFFFFF'}
                   stroke={item.color}
                   strokeWidth={2}
+                  dash={item.dash ?? (item.isDashed ? [6, 3] : undefined)}
                 />
               </>
             ) : item.isCloud ? (
@@ -272,7 +224,7 @@ export function Legend({ elements, connections, position, onDragEnd }: LegendPro
                 fill={item.fill || '#FFFFFF'}
                 stroke={item.color}
                 strokeWidth={2}
-                dash={item.isDashed ? [6, 3] : undefined}
+                dash={item.dash ?? (item.isDashed ? [6, 3] : undefined)}
               />
             )}
 
