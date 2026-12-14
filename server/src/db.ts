@@ -198,6 +198,10 @@ function migrate(db: Db): void {
   if (!diagramCols.has('deleted_by')) {
     db.exec('ALTER TABLE diagrams ADD COLUMN deleted_by INTEGER REFERENCES users(id)');
   }
+  // Archive (2026-12-14): deprecated diagrams kept for the record, out of
+  // every list and read-only until unarchived.
+  if (!diagramCols.has('archived_at')) db.exec('ALTER TABLE diagrams ADD COLUMN archived_at TEXT');
+  if (!diagramCols.has('archived_by')) db.exec('ALTER TABLE diagrams ADD COLUMN archived_by INTEGER REFERENCES users(id)');
   // Workspace card thumbnail: the latest one sent with a save (not versioned).
   if (!diagramCols.has('thumbnail')) db.exec('ALTER TABLE diagrams ADD COLUMN thumbnail BLOB');
   if (!diagramCols.has('thumbnail_mime')) db.exec('ALTER TABLE diagrams ADD COLUMN thumbnail_mime TEXT');

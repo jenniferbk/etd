@@ -65,7 +65,7 @@ export function folderRoutes(db: Db): Router {
     const rows = db
       .prepare(
         `SELECT f.id, f.name,
-                (SELECT COUNT(*) FROM diagrams d WHERE d.folder_id = f.id AND d.deleted_at IS NULL) AS diagramCount
+                (SELECT COUNT(*) FROM diagrams d WHERE d.folder_id = f.id AND d.deleted_at IS NULL AND d.archived_at IS NULL) AS diagramCount
          FROM folders f
          WHERE f.group_id = ?
          ORDER BY f.name COLLATE NOCASE, f.id`,

@@ -71,6 +71,20 @@ describe('openDb', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it('adds diagrams.archived_at and archived_by to an old database', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'etd-db-'));
+    const path = join(dir, 'old.db');
+    openDb(path).close();
+    const old = new Database(path);
+    old.exec('ALTER TABLE diagrams DROP COLUMN archived_at; ALTER TABLE diagrams DROP COLUMN archived_by;');
+    old.close();
+    const db = openDb(path);
+    const cols = (db.prepare('PRAGMA table_info(diagrams)').all() as { name: string }[]).map((c) => c.name);
+    expect(cols).toEqual(expect.arrayContaining(['archived_at', 'archived_by']));
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   it('adds coding_rounds.deleted_at and deleted_by to an old database', () => {
     const dir = mkdtempSync(join(tmpdir(), 'etd-db-'));
     const path = join(dir, 'old.db');

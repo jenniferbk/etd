@@ -150,12 +150,13 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
   /** Throws unless the diagram can join a round of this group: in the group,
    *  not trashed, episode Status vetted (400), and in no open round (409). */
   function assertDiagramEligible(groupId: number, diagramId: number): void {
-    const d = db.prepare('SELECT group_id, deleted_at FROM diagrams WHERE id = ?').get(diagramId) as
-      | { group_id: number; deleted_at: string | null } | undefined;
+    const d = db.prepare('SELECT group_id, deleted_at, archived_at FROM diagrams WHERE id = ?').get(diagramId) as
+      | { group_id: number; deleted_at: string | null; archived_at: string | null } | undefined;
     if (!d || d.group_id !== groupId) {
       throw new RoundError(400, { error: 'diagram is not in this group', diagramId });
     }
     if (d.deleted_at !== null) throw new RoundError(400, { error: 'diagram is in the trash', diagramId });
+    if (d.archived_at !== null) throw new RoundError(400, { error: 'diagram is archived', diagramId });
     if (!isVetted(currentSnapshot(db, live, diagramId))) {
       throw new RoundError(400, { error: 'diagram is not vetted', diagramId });
     }
@@ -237,7 +238,7 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
     const rows = db
       .prepare(
         `SELECT d.id AS diagramId, d.title FROM diagrams d
-         WHERE d.group_id = ? AND d.deleted_at IS NULL
+         WHERE d.group_id = ? AND d.deleted_at IS NULL AND d.archived_at IS NULL
            AND NOT EXISTS (SELECT 1 FROM round_diagrams rd
                            WHERE rd.diagram_id = d.id AND rd.removed_at IS NULL AND rd.finalized_at IS NULL)
          ORDER BY d.title COLLATE NOCASE, d.id`,
@@ -482,8 +483,8 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
       res.status(400).json({ error: 'invalid diagram id' });
       return;
     }
-    const d = db.prepare('SELECT group_id FROM diagrams WHERE id = ?').get(diagramId) as
-      | { group_id: number } | undefined;
+    const d = db.prepare('SELECT group_id, archived_at FROM diagrams WHERE id = ?').get(diagramId) as
+      | { group_id: number; archived_at: string | null } | undefined;
     if (!d) {
       res.status(404).json({ error: 'diagram not found' });
       return;
@@ -525,6 +526,8 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
       current,
       lastFinalized: lastFinalized ? { ...lastFinalized, practice: lastFinalized.practice !== 0 } : null,
       currentVersionId: currentVersionIdOf(db, live, diagramId),
+      // Archived diagrams are read-only (the client shows them that way).
+      archived: d.archived_at !== null,
     });
   });
 
@@ -1024,9 +1027,10 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
       if (diagramState(rd) !== 'finalized') {
         throw new RoundError(409, { error: 'diagram is not finalized', diagramId });
       }
-      const d = db.prepare('SELECT deleted_at FROM diagrams WHERE id = ?').get(diagramId) as
-        | { deleted_at: string | null } | undefined;
+      const d = db.prepare('SELECT deleted_at, archived_at FROM diagrams WHERE id = ?').get(diagramId) as
+        | { deleted_at: string | null; archived_at: string | null } | undefined;
       if (!d) throw new RoundError(404, { error: 'diagram not found', diagramId });
+      if (d.archived_at !== null) throw new RoundError(400, { error: 'diagram is archived', diagramId });
       // An open round never holds a trashed or un-vetted diagram (the master
       // is unlocked after finalize, so either can have changed since).
       if (d.deleted_at !== null) throw new RoundError(400, { error: 'diagram is in the trash', diagramId });

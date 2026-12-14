@@ -35,7 +35,12 @@ interface DiagramRow {
   current_version_id: number;
   updated_at: string;
   deleted_at: string | null;
+  archived_at: string | null;
 }
+
+export const ARCHIVED_ERROR = 'diagram is archived';
+/** The refusal body for a write to an archived diagram (400 on /live/ops, 423 elsewhere). */
+const archivedBody = (diagramId: number, title: string) => ({ error: ARCHIVED_ERROR, diagramId, title });
 
 const MAX_OPS_PER_BATCH = 5000;
 
@@ -76,7 +81,7 @@ export function diagramRoutes(db: Db, live: LiveRooms): Router {
     // Explicit columns: skip the thumbnail blob on every request.
     const row = db
       .prepare(
-        `SELECT id, group_id, creator_id, title, current_version_id, updated_at, deleted_at
+        `SELECT id, group_id, creator_id, title, current_version_id, updated_at, deleted_at, archived_at
          FROM diagrams WHERE id = ?`,
       )
       .get(id) as DiagramRow | undefined;
@@ -155,7 +160,7 @@ export function diagramRoutes(db: Db, live: LiveRooms): Router {
          JOIN diagram_versions cv ON cv.id = d.current_version_id
          JOIN users u ON u.id = cv.author_id
          JOIN users cu ON cu.id = d.creator_id
-         WHERE d.group_id = ? AND d.deleted_at IS NULL
+         WHERE d.group_id = ? AND d.deleted_at IS NULL AND d.archived_at IS NULL
          ORDER BY d.updated_at DESC, d.id DESC`,
       )
       .all(groupId) as { hasThumbnail: number }[];
@@ -176,7 +181,7 @@ export function diagramRoutes(db: Db, live: LiveRooms): Router {
       .prepare(
         `SELECT d.id, d.title, d.folder_id AS folderId, d.current_version_id AS currentVersionId, v.snapshot_gz AS gz
          FROM diagrams d JOIN diagram_versions v ON v.id = d.current_version_id
-         WHERE d.group_id = ? AND d.deleted_at IS NULL ORDER BY d.id`,
+         WHERE d.group_id = ? AND d.deleted_at IS NULL AND d.archived_at IS NULL ORDER BY d.id`,
       )
       .all(groupId) as { id: number; title: string; folderId: number | null; currentVersionId: number; gz: Buffer }[];
     res.json({
@@ -220,14 +225,18 @@ export function diagramRoutes(db: Db, live: LiveRooms): Router {
     const merged = new Map<number, typeof parsed.data.edits[number]['ops']>();
     for (const e of parsed.data.edits) merged.set(e.diagramId, [...(merged.get(e.diagramId) ?? []), ...e.ops]);
     for (const [diagramId, ops] of merged) {
-      const d = db.prepare('SELECT group_id, title, deleted_at FROM diagrams WHERE id = ?').get(diagramId) as
-        { group_id: number; title: string; deleted_at: string | null } | undefined;
+      const d = db.prepare('SELECT group_id, title, deleted_at, archived_at FROM diagrams WHERE id = ?').get(diagramId) as
+        { group_id: number; title: string; deleted_at: string | null; archived_at: string | null } | undefined;
       if (!d || d.group_id !== groupId) {
         res.status(400).json({ error: `diagram ${diagramId} is not in this group`, diagramId });
         return;
       }
       if (d.deleted_at !== null) {
         res.status(410).json({ error: `diagram ${diagramId} is in the trash`, diagramId });
+        return;
+      }
+      if (d.archived_at !== null) {
+        res.status(423).json(archivedBody(diagramId, d.title));
         return;
       }
       const lockedBy = opsRefusedBy(db, diagramId, ops);
@@ -288,7 +297,7 @@ export function diagramRoutes(db: Db, live: LiveRooms): Router {
       return;
     }
     const { argumentTypes, supportTypes } = parsed.data;
-    const rows = db.prepare('SELECT id, title FROM diagrams WHERE group_id = ? AND deleted_at IS NULL ORDER BY id').all(groupId) as
+    const rows = db.prepare('SELECT id, title FROM diagrams WHERE group_id = ? AND deleted_at IS NULL AND archived_at IS NULL ORDER BY id').all(groupId) as
       { id: number; title: string }[];
     let updated = 0;
     let skipped = 0;
@@ -402,6 +411,10 @@ export function diagramRoutes(db: Db, live: LiveRooms): Router {
       res.status(400).json({ error: 'invalid request' });
       return;
     }
+    if (row.archived_at !== null) {
+      res.status(423).json(archivedBody(row.id, row.title));
+      return;
+    }
     const lockedBy = docRefusedBy(db, live, row.id, parsed.data.snapshot);
     if (lockedBy !== null) {
       res.status(423).json(lockBody(lockedBy, row.id, row.title));
@@ -473,6 +486,10 @@ export function diagramRoutes(db: Db, live: LiveRooms): Router {
     const { clientId, batchId, batchNo, ops } = parsed.data;
     // 400, not 423: old tabs drop a batch only on 400 (any other error makes
     // them resend it forever).
+    if (row.archived_at !== null) {
+      res.status(400).json(archivedBody(row.id, row.title));
+      return;
+    }
     const lockedBy = opsRefusedBy(db, row.id, ops);
     if (lockedBy !== null) {
       res.status(400).json(lockBody(lockedBy, row.id, row.title));
@@ -660,6 +677,10 @@ export function diagramRoutes(db: Db, live: LiveRooms): Router {
       return;
     }
     if (refuseIfInOpenRound(row, res)) return;
+    if (row.archived_at !== null) {
+      res.status(409).json({ error: 'unarchive this diagram first' });
+      return;
+    }
     live.close(row.id, 'trashed');
     db.prepare(`UPDATE diagrams SET deleted_at = datetime('now'), deleted_by = ? WHERE id = ?`).run(
       req.user!.id, row.id,
@@ -678,6 +699,55 @@ export function diagramRoutes(db: Db, live: LiveRooms): Router {
          LEFT JOIN users u ON u.id = d.deleted_by
          WHERE d.group_id = ? AND d.deleted_at IS NOT NULL
          ORDER BY d.deleted_at DESC, d.id DESC`,
+      )
+      .all(groupId);
+    res.json(rows);
+  });
+
+  // Archive: a deprecated diagram kept for the record. Any group member may
+  // archive or unarchive. It leaves every list and refuses content writes
+  // until unarchived; open tabs learn through the round event, which reloads
+  // the round context (it carries `archived`).
+  router.post('/diagrams/:id/archive', (req, res) => {
+    const row = getDiagramForMember(req, res);
+    if (!row) return;
+    if (row.archived_at !== null) {
+      res.status(409).json({ error: 'already archived' });
+      return;
+    }
+    if (openRoundFor(db, row.id)) {
+      res.status(409).json({ error: 'diagram is in an open round' });
+      return;
+    }
+    db.prepare(`UPDATE diagrams SET archived_at = datetime('now'), archived_by = ? WHERE id = ?`).run(req.user!.id, row.id);
+    live.notify(row.id, 'round', {});
+    res.status(204).end();
+  });
+
+  router.delete('/diagrams/:id/archive', (req, res) => {
+    const row = getDiagramForMember(req, res);
+    if (!row) return;
+    if (row.archived_at === null) {
+      res.status(409).json({ error: 'not archived' });
+      return;
+    }
+    db.prepare('UPDATE diagrams SET archived_at = NULL, archived_by = NULL WHERE id = ?').run(row.id);
+    live.notify(row.id, 'round', {});
+    res.status(204).end();
+  });
+
+  router.get('/groups/:id/archive', (req, res) => {
+    const groupId = requireMemberOfGroup(req, res);
+    if (groupId === null) return;
+    const rows = db
+      .prepare(
+        `SELECT d.id, d.title, d.folder_id AS folderId, f.name AS folderName,
+                d.archived_at AS archivedAt, u.display_name AS archivedBy
+         FROM diagrams d
+         LEFT JOIN folders f ON f.id = d.folder_id
+         LEFT JOIN users u ON u.id = d.archived_by
+         WHERE d.group_id = ? AND d.deleted_at IS NULL AND d.archived_at IS NOT NULL
+         ORDER BY d.archived_at DESC, d.id DESC`,
       )
       .all(groupId);
     res.json(rows);
