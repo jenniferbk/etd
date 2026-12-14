@@ -288,27 +288,34 @@ export function diagramRoutes(db: Db, live: LiveRooms): Router {
       return;
     }
     const { argumentTypes, supportTypes } = parsed.data;
-    const ids = (db.prepare('SELECT id FROM diagrams WHERE group_id = ? AND deleted_at IS NULL ORDER BY id').all(groupId) as
-      { id: number }[]).map((r) => r.id);
+    const rows = db.prepare('SELECT id, title FROM diagrams WHERE group_id = ? AND deleted_at IS NULL ORDER BY id').all(groupId) as
+      { id: number; title: string }[];
     let updated = 0;
     let skipped = 0;
-    for (const diagramId of ids) {
-      const snap = currentSnapshot(db, live, diagramId) as { styleConfig?: unknown } | null;
-      const current = snap && typeof snap.styleConfig === 'object' && snap.styleConfig !== null
-        ? snap.styleConfig as Record<string, unknown>
-        : {};
-      if (isDeepStrictEqual(current.argumentTypes, argumentTypes) && isDeepStrictEqual(current.supportTypes, supportTypes)) {
-        skipped += 1;
-        continue;
+    // A failure on one diagram doesn't stop the rest; it is reported, and
+    // running it again skips the diagrams already updated.
+    const failed: { diagramId: number; title: string; error: string }[] = [];
+    for (const { id: diagramId, title } of rows) {
+      try {
+        const snap = currentSnapshot(db, live, diagramId) as { styleConfig?: unknown } | null;
+        const current = snap && typeof snap.styleConfig === 'object' && snap.styleConfig !== null
+          ? snap.styleConfig as Record<string, unknown>
+          : {};
+        if (isDeepStrictEqual(current.argumentTypes, argumentTypes) && isDeepStrictEqual(current.supportTypes, supportTypes)) {
+          skipped += 1;
+          continue;
+        }
+        const value = { ...current, argumentTypes, supportTypes };
+        live.applyAndSave(
+          diagramId, `styles:${req.user!.id}`, `styles:${Date.now()}:${diagramId}`,
+          [{ t: 'set', k: 'styleConfig', value }], req.user!, 'Element styles applied',
+        );
+        updated += 1;
+      } catch (err) {
+        failed.push({ diagramId, title, error: err instanceof Error ? err.message : 'apply failed' });
       }
-      const value = { ...current, argumentTypes, supportTypes };
-      live.applyAndSave(
-        diagramId, `styles:${req.user!.id}`, `styles:${Date.now()}:${diagramId}`,
-        [{ t: 'set', k: 'styleConfig', value }], req.user!, 'Element styles applied',
-      );
-      updated += 1;
     }
-    res.json({ updated, skipped });
+    res.json(failed.length > 0 ? { updated, skipped, failed } : { updated, skipped });
   });
 
   router.get('/diagrams/:id/thumbnail', (req, res) => {

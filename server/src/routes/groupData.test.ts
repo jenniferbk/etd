@@ -250,6 +250,24 @@ describe('element styles for every diagram in a group', () => {
     expect((await request(app).post('/api/groups/1/element-styles').set(auth(reg.body.token)).send(body())).status).toBe(403);
   });
 
+  it('element-styles reports a diagram it could not update and keeps going', async () => {
+    const { app, adminToken, mk } = await setup();
+    const a = await mk('One');
+    const b = await mk('Two');
+    const c = await mk('Three');
+    const real = LiveRooms.prototype.applyAndSave;
+    vi.spyOn(LiveRooms.prototype, 'applyAndSave').mockImplementation(function (this: LiveRooms, id, ...rest) {
+      if (id === b) throw new Error('boom');
+      return real.call(this, id, ...rest);
+    });
+    const r = await request(app).post('/api/groups/1/element-styles').set(auth(adminToken)).send(body());
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ updated: 2, skipped: 0, failed: [{ diagramId: b, title: 'Two', error: 'boom' }] });
+    const sc = (await request(app).get(`/api/diagrams/${c}`).set(auth(adminToken))).body.snapshot.styleConfig;
+    expect(sc.supportTypes.action.backgroundColor).toBe('#FFF8DC');
+    expect(a).toBeTypeOf('number');
+  });
+
   it('element-styles applies to a diagram locked in a coding round', async () => {
     const { app, adminToken } = await setup();
     const id = (await request(app).post('/api/diagrams').set(auth(adminToken))

@@ -72,7 +72,7 @@ function SettingsModalInner({ onClose }: { onClose: () => void }) {
         argumentTypes: workingConfig.argumentTypes,
         supportTypes: workingConfig.supportTypes,
       });
-      useToastStore.getState().addToast('info', appliedMessage(result));
+      useToastStore.getState().addToast(result.failed?.length ? 'error' : 'info', appliedMessage(result));
       onClose();
     } catch (err) {
       useToastStore.getState().addToast('error', friendlyError(err));

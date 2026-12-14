@@ -12,5 +12,8 @@ describe('Apply to every diagram labels', () => {
   it('the result toast', () => {
     expect(appliedMessage({ updated: 11, skipped: 1 })).toBe('Updated 11 diagrams (1 already matched).');
     expect(appliedMessage({ updated: 1, skipped: 0 })).toBe('Updated 1 diagram.');
+    expect(appliedMessage({ updated: 9, skipped: 0, failed: [{ diagramId: 4, title: 'Ep 4', error: 'x' }] })).toBe(
+      "Updated 9 diagrams. Couldn't update Ep 4. Apply again to retry; diagrams already updated are skipped.",
+    );
   });
 });

@@ -7,6 +7,15 @@ export function applyAllMessage(count: number, group: string): string {
     + "Each diagram gets a History version labeled 'Element styles applied'. Kind styles and the codebook are not changed.";
 }
 
-export function appliedMessage({ updated, skipped }: { updated: number; skipped: number }): string {
-  return `Updated ${diagrams(updated)}${skipped > 0 ? ` (${skipped} already matched)` : ''}.`;
+export interface ApplyAllResult {
+  updated: number;
+  skipped: number;
+  failed?: { diagramId: number; title: string; error: string }[];
+}
+
+export function appliedMessage({ updated, skipped, failed = [] }: ApplyAllResult): string {
+  const done = `Updated ${diagrams(updated)}${skipped > 0 ? ` (${skipped} already matched)` : ''}.`;
+  if (failed.length === 0) return done;
+  return `${done} Couldn't update ${failed.map((f) => f.title).join(', ')}. `
+    + 'Apply again to retry; diagrams already updated are skipped.';
 }
