@@ -186,7 +186,7 @@ export function Workspace() {
         const result = await importDrawingFile(file);
         // Clear the library target first so the codebook mirror never touches a local file.
         useCloudStore.getState().clearCloudTarget();
-        useDiagramStore.getState().loadDiagram(result.elements, result.connections, result.name, null);
+        useDiagramStore.getState().loadImportedDiagram(result.elements, result.connections, result.name);
         rememberFolderForNewDiagram();
         useCloudStore.getState().setView('canvas');
         e.target.value = '';

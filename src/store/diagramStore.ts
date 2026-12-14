@@ -203,6 +203,9 @@ interface DiagramState {
     notes?: AnalyticNote[],
     episode?: EpisodeFields,
   ) => void;
+  /** A diagram an importer just made (DiagramMix .drawing, image import): new
+   *  work, so it gets the current element styles, not the v1.2 file defaults. */
+  loadImportedDiagram: (elements: DiagramElement[], connections: Connection[], name?: string) => void;
   clearDiagram: () => void;
 }
 
@@ -845,6 +848,10 @@ export const useDiagramStore = create<DiagramState>()(
             styleConfig ? normalizeStyleConfig(styleConfig) : createV1_2_MigrationDefaults(),
           ),
         });
+      },
+
+      loadImportedDiagram: (elements, connections, name) => {
+        get().loadDiagram(elements, connections, name, null, createCurrentDefaults());
       },
 
       clearDiagram: () => {

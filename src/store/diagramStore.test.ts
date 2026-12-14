@@ -760,3 +760,18 @@ describe('layout-only moves', () => {
     expect(byId('m2').containerId).toBe('c');
   });
 });
+
+describe('loadImportedDiagram', () => {
+  it('a diagram made by an importer gets the current look, not the v1.2 file defaults', () => {
+    useDiagramStore.getState().loadImportedDiagram([sup('q1')], [], 'Imported');
+    const { styleConfig, diagramName } = useDiagramStore.getState();
+    expect(diagramName).toBe('Imported');
+    expect(styleConfig.supportTypes.question).toMatchObject({ borderStyle: 'dashed', borderShape: 'ellipse', backgroundColor: '#FFFFFF' });
+    expect(styleConfig.supportTypes.action.backgroundColor).toBe('#FFF8DC');
+  });
+
+  it('a v1.2 file with no styleConfig still loads with the frozen defaults', () => {
+    useDiagramStore.getState().loadDiagram([sup('q1')], [], 'Old file', null);
+    expect(useDiagramStore.getState().styleConfig.supportTypes.question.backgroundColor).toBe('#E0FFFF');
+  });
+});

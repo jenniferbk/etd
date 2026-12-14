@@ -48,7 +48,6 @@ function errorMessage(result: ImportResult): string {
 
 export function ImageImportModal({ open, onClose }: Props) {
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const loadDiagram = useDiagramStore((s) => s.loadDiagram);
 
   const [state, setState] = useState<ModalState>(() => {
     if (typeof window !== 'undefined' && window.localStorage.getItem(DISCLOSURE_ACK_KEY)) {
@@ -84,14 +83,14 @@ export function ImageImportModal({ open, onClose }: Props) {
     if (result.kind === 'ok') {
       // An imported diagram is new work, not an edit of the open library diagram.
       useCloudStore.getState().clearCloudTarget();
-      loadDiagram(result.diagram.elements, result.diagram.connections, result.diagram.name, null);
+      useDiagramStore.getState().loadImportedDiagram(result.diagram.elements, result.diagram.connections, result.diagram.name);
       onClose();
     } else if (result.kind === 'cancelled') {
       setState({ kind: 'picker' });
     } else {
       setState({ kind: 'error', result });
     }
-  }, [loadDiagram, onClose]);
+  }, [onClose]);
 
   const titleByState: Record<ModalState['kind'], string> = {
     disclosure: 'Import diagram from image',
