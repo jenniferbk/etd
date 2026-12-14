@@ -84,6 +84,27 @@ describe('coding rounds', () => {
     ]));
   });
 
+  it('creates a practice round; practice shows on summary, context, my-coding, and the log; defaults to false', async () => {
+    const { app, db, adminToken, adminId, m1, mk, createRound } = await setup();
+    const d1 = await mk('One');
+    const d2 = await mk('Two');
+    expect((await createRound({ name: 'Bad', diagramIds: [d1], coderIds: [m1.id], practice: 'yes' })).status).toBe(400);
+    const r = await createRound({ name: 'P', diagramIds: [d1], coderIds: [m1.id], practice: true });
+    expect(r.status).toBe(200);
+    expect(r.body.practice).toBe(true);
+    const normal = await createRound({ name: 'N', diagramIds: [d2], coderIds: [adminId] });
+    expect(normal.body.practice).toBe(false);
+
+    const list = (await request(app).get('/api/groups/1/rounds').set(auth(adminToken))).body;
+    expect(Object.fromEntries(list.map((x: any) => [x.name, x.practice]))).toEqual({ P: true, N: false });
+    const ctx = (await request(app).get(`/api/diagrams/${d1}/round`).set(auth(m1.token))).body;
+    expect(ctx.current.practice).toBe(true);
+    const mine = (await request(app).get('/api/groups/1/my-coding').set(auth(m1.token))).body;
+    expect(mine[0]).toMatchObject({ diagramId: d1, practice: true });
+    const log = db.prepare("SELECT detail_json AS d FROM round_log WHERE round_id = ? AND action = 'create'").get(r.body.id) as { d: string };
+    expect(JSON.parse(log.d).practice).toBe(true);
+  });
+
   it('lists rounds newest first and counts only coded current moves', async () => {
     const { app, adminToken, adminId, db, mk, createRound } = await setup();
     const d1 = await mk('One');
@@ -302,6 +323,7 @@ describe('coding rounds', () => {
     expect(asCoder.status).toBe(200);
     expect(asCoder.body.current).toEqual({
       roundId: rid, roundName: 'Week 1', state: 'coding', locked: true, unlockedBy: null, isCoder: true, submitted: false,
+      practice: false,
     });
     expect(asCoder.body.lastFinalized).toBeNull();
     const cv = (db.prepare('SELECT current_version_id AS v FROM diagrams WHERE id = ?').get(d1) as { v: number }).v;
@@ -336,7 +358,7 @@ describe('coding rounds', () => {
     db.prepare(`UPDATE round_diagrams SET finalized_at = datetime('now') WHERE round_id = ?`).run(rid);
     ctx = (await request(app).get(`/api/diagrams/${d1}/round`).set(auth(m1.token))).body;
     expect(ctx.current).toBeNull();
-    expect(ctx.lastFinalized).toMatchObject({ roundId: rid, roundName: 'Week 1' });
+    expect(ctx.lastFinalized).toMatchObject({ roundId: rid, roundName: 'Week 1', practice: false });
     expect(ctx.lastFinalized.finalizedAt).toBeTypeOf('string');
 
     expect((await request(app).get('/api/diagrams/99999/round').set(auth(adminToken))).status).toBe(404);
@@ -363,6 +385,7 @@ describe('coding rounds', () => {
     expect(Object.keys(byId).map(Number).sort()).toEqual([d1, d2].sort());
     expect(byId[d1]).toEqual({
       roundId: r1, roundName: 'R1', diagramId: d1, title: 'One', state: 'review', coded: 0, total: 3, submitted: false,
+      practice: false,
     });
     expect(byId[d2]).toMatchObject({ state: 'coding', coded: 1, total: 2 });
 

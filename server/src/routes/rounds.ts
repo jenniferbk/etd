@@ -24,11 +24,12 @@ interface RoundDiagram {
   coders: RoundDiagramCoder[];
 }
 interface RoundSummary {
-  id: number; name: string; createdAt: string; createdBy: string; coders: RoundCoder[]; diagrams: RoundDiagram[];
+  id: number; name: string; createdAt: string; createdBy: string; practice: boolean; coders: RoundCoder[];
+  diagrams: RoundDiagram[];
 }
 interface MyCodingItem {
   roundId: number; roundName: string; diagramId: number; title: string; state: 'coding' | 'review';
-  coded: number; total: number; submitted: boolean;
+  coded: number; total: number; submitted: boolean; practice: boolean;
 }
 interface LayerCode {
   moveId: string; supportType: SupportType; category: string | null; subtype: string | null; note: string;
@@ -200,6 +201,7 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
       name: round.name,
       createdAt: round.created_at,
       createdBy: createdBy?.n ?? '',
+      practice: round.practice !== 0,
       coders: coders.map((c) => ({ userId: c.user_id, displayName: c.displayName, removed: c.removed_at !== null })),
       diagrams: diagrams.map((rd) => {
         const moveIds = new Set(movesOf(currentSnapshot(db, live, rd.diagram_id)).map((m) => m.id));
@@ -246,26 +248,28 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
   router.post('/groups/:gid/rounds', (req, res) => {
     const groupId = groupForMember(req, res);
     if (groupId === null) return;
-    const parsed = z.object({ name: nameSchema, diagramIds: idList, coderIds: idList }).safeParse(req.body);
+    const parsed = z.object({ name: nameSchema, diagramIds: idList, coderIds: idList, practice: z.boolean().optional() })
+      .safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'invalid request' });
       return;
     }
     const diagramIds = [...new Set(parsed.data.diagramIds)];
     const coderIds = [...new Set(parsed.data.coderIds)];
+    const practice = parsed.data.practice ?? false;
     let roundId = 0;
     const ok = mutate(res, () => {
       for (const id of diagramIds) assertDiagramEligible(groupId, id);
       for (const id of coderIds) assertCoderEligible(groupId, id);
       roundId = Number(
-        db.prepare('INSERT INTO coding_rounds (group_id, name, created_by) VALUES (?, ?, ?)')
-          .run(groupId, parsed.data.name, req.user!.id).lastInsertRowid,
+        db.prepare('INSERT INTO coding_rounds (group_id, name, created_by, practice) VALUES (?, ?, ?, ?)')
+          .run(groupId, parsed.data.name, req.user!.id, practice ? 1 : 0).lastInsertRowid,
       );
       const addDiagram = db.prepare('INSERT INTO round_diagrams (round_id, diagram_id) VALUES (?, ?)');
       for (const id of diagramIds) addDiagram.run(roundId, id);
       const addCoder = db.prepare('INSERT INTO round_coders (round_id, user_id) VALUES (?, ?)');
       for (const id of coderIds) addCoder.run(roundId, id);
-      writeRoundLog(db, roundId, null, req.user!.id, 'create', { name: parsed.data.name, diagramIds, coderIds });
+      writeRoundLog(db, roundId, null, req.user!.id, 'create', { name: parsed.data.name, diagramIds, coderIds, practice });
     });
     if (!ok) return;
     // Open tabs on these diagrams learn of the new lock at once.
@@ -484,17 +488,22 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
         unlockedBy,
         isCoder,
         submitted: isCoder && isSubmitted(db, open.roundId, diagramId, req.user!.id),
+        practice: open.practice !== 0,
       };
     }
     const lastFinalized = db
       .prepare(
-        `SELECT r.id AS roundId, r.name AS roundName, rd.finalized_at AS finalizedAt
+        `SELECT r.id AS roundId, r.name AS roundName, rd.finalized_at AS finalizedAt, r.practice AS practice
          FROM round_diagrams rd JOIN coding_rounds r ON r.id = rd.round_id
          WHERE rd.diagram_id = ? AND rd.removed_at IS NULL AND rd.finalized_at IS NOT NULL
          ORDER BY rd.finalized_at DESC, rd.round_id DESC LIMIT 1`,
       )
-      .get(diagramId) as { roundId: number; roundName: string; finalizedAt: string } | undefined;
-    res.json({ current, lastFinalized: lastFinalized ?? null, currentVersionId: currentVersionIdOf(db, live, diagramId) });
+      .get(diagramId) as { roundId: number; roundName: string; finalizedAt: string; practice: number } | undefined;
+    res.json({
+      current,
+      lastFinalized: lastFinalized ? { ...lastFinalized, practice: lastFinalized.practice !== 0 } : null,
+      currentVersionId: currentVersionIdOf(db, live, diagramId),
+    });
   });
 
   // Coder layers (spec 3.5): each coder reads and writes only their own codes
@@ -656,7 +665,7 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
     if (groupId === null) return;
     const rows = db
       .prepare(
-        `SELECT r.id AS roundId, r.name AS roundName, d.title, rd.*,
+        `SELECT r.id AS roundId, r.name AS roundName, r.practice AS practice, d.title, rd.*,
                 rc.added_at AS coderAddedAt, rc.removed_at AS coderRemovedAt
          FROM round_coders rc
          JOIN coding_rounds r ON r.id = rc.round_id
@@ -668,6 +677,7 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
       )
       .all(groupId, req.user!.id) as (RoundDiagramRow & {
         roundId: number; roundName: string; title: string; coderAddedAt: string; coderRemovedAt: string | null;
+        practice: number;
       })[];
     const items: MyCodingItem[] = [];
     for (const rd of rows) {
@@ -684,6 +694,7 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
         coded: codedCount(db, rd.roundId, rd.diagram_id, req.user!.id, moveIds),
         total: moveIds.size,
         submitted: isSubmitted(db, rd.roundId, rd.diagram_id, req.user!.id),
+        practice: rd.practice !== 0,
       });
     }
     res.json(items);
@@ -698,11 +709,13 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
    *  codes on moves still in the diagram, the consensus picks, and the codes
    *  left on moves deleted during an unlock-to-fix (orphanCodes). Only for a
    *  diagram whose review has started. */
-  function reviewOf(round: RoundRow, rd: RoundDiagramRow, snapshot: unknown):
-    { review: ReviewState; orphanCodes: (LayerCode & { userId: number })[] } {
-    const state = diagramState(rd);
-    if (state !== 'review' && state !== 'finalized') throw new Error('review has not started');
-    const moveIds = new Set(movesOf(snapshot).map((m) => m.id));
+  /** Every coder's layer for one round diagram: its coders (removed ones
+   *  flagged), codes on moves still in the diagram, and codes left on moves
+   *  deleted during an unlock-to-fix. Shared by the review and a practice
+   *  round's /codes. */
+  function layersOf(round: RoundRow, rd: RoundDiagramRow, moveIds: ReadonlySet<string>): {
+    coders: ReviewState['coders']; codes: (LayerCode & { userId: number })[]; orphanCodes: (LayerCode & { userId: number })[];
+  } {
     const rows = db
       .prepare(
         `SELECT move_id, user_id, support_type, category, subtype, note, flagged FROM coder_codes
@@ -719,13 +732,26 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
       // A coder added after review started is not part of it, unless they
       // hold codes from before (re-added later): those are kept and shown,
       // marked removed, like any coder who no longer codes this diagram.
-      .filter((c) => c.added_at <= rd.review_started_at! || hasCodes.has(c.user_id))
+      .filter((c) => rd.review_started_at === null || c.added_at <= rd.review_started_at || hasCodes.has(c.user_id))
       .map((c) => ({
         userId: c.user_id,
         displayName: c.displayName,
         removed: !codesDiagram(c, rd),
         submitted: isSubmitted(db, round.id, rd.diagram_id, c.user_id),
       }));
+    return {
+      coders,
+      codes: rows.filter((r) => moveIds.has(r.move_id)).map(layerCodeOf),
+      orphanCodes: rows.filter((r) => !moveIds.has(r.move_id)).map(layerCodeOf),
+    };
+  }
+
+  function reviewOf(round: RoundRow, rd: RoundDiagramRow, snapshot: unknown):
+    { review: ReviewState; orphanCodes: (LayerCode & { userId: number })[] } {
+    const state = diagramState(rd);
+    if (state !== 'review' && state !== 'finalized') throw new Error('review has not started');
+    const moveIds = new Set(movesOf(snapshot).map((m) => m.id));
+    const { coders, codes, orphanCodes } = layersOf(round, rd, moveIds);
     const consensus = (db
       .prepare(
         `SELECT cc.move_id, cc.support_type, cc.category, cc.subtype, cc.updated_at, u.display_name AS updatedBy
@@ -752,10 +778,10 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
         diagramId: rd.diagram_id,
         state,
         coders,
-        codes: rows.filter((r) => moveIds.has(r.move_id)).map(layerCodeOf),
+        codes,
         consensus,
       },
-      orphanCodes: rows.filter((r) => !moveIds.has(r.move_id)).map(layerCodeOf),
+      orphanCodes,
     };
   }
 
@@ -824,6 +850,21 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
     if (!ok) return;
     live.notify(diagramId, 'round', {});
     res.status(204).end();
+  });
+
+  // Practice rounds: every coder's layer, open to any group member while
+  // coding (a normal round never shows a coder's codes before review).
+  router.get('/rounds/:rid/diagrams/:did/codes', (req, res) => {
+    const target = roundDiagramFor(req, res);
+    if (!target) return;
+    const { round, rd } = target;
+    if (round.practice === 0) {
+      res.status(403).json({ error: 'not a practice round' });
+      return;
+    }
+    const moveIds = new Set(movesOf(currentSnapshot(db, live, rd.diagram_id)).map((m) => m.id));
+    const { coders, codes } = layersOf(round, rd, moveIds);
+    res.json({ coders, codes });
   });
 
   router.get('/rounds/:rid/diagrams/:did/review', (req, res) => {
@@ -935,7 +976,7 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
     }));
     const versionId = live.applyAndSave(
       rd.diagram_id, `finalize:${req.user!.id}`, `finalize:${round.id}:${Date.now()}`, ops, req.user!,
-      `Consensus: ${round.name}`,
+      `${round.practice !== 0 ? 'Practice consensus' : 'Consensus'}: ${round.name}`,
     );
     db.transaction(() => {
       for (const c of codes) upsertConsensus(round.id, rd.diagram_id, c.moveId, c, req.user!.id);

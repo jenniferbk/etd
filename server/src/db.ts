@@ -109,7 +109,8 @@ CREATE TABLE IF NOT EXISTS coding_rounds (
   group_id INTEGER NOT NULL,
   name TEXT NOT NULL,
   created_by INTEGER NOT NULL,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  practice INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS round_diagrams (
   round_id INTEGER NOT NULL,
@@ -208,6 +209,13 @@ function migrate(db: Db): void {
   const versionCols = new Set(
     (db.prepare('PRAGMA table_info(diagram_versions)').all() as { name: string }[]).map((c) => c.name),
   );
+  // Practice rounds: coders see each other's codes while coding.
+  const roundCols = new Set(
+    (db.prepare('PRAGMA table_info(coding_rounds)').all() as { name: string }[]).map((c) => c.name),
+  );
+  if (!roundCols.has('practice')) {
+    db.exec('ALTER TABLE coding_rounds ADD COLUMN practice INTEGER NOT NULL DEFAULT 0');
+  }
   if (!versionCols.has('auto')) db.exec('ALTER TABLE diagram_versions ADD COLUMN auto INTEGER NOT NULL DEFAULT 0');
   if (!versionCols.has('saved_at')) db.exec('ALTER TABLE diagram_versions ADD COLUMN saved_at TEXT');
   // Codebook categories: kinds reference a category row by id. The legacy

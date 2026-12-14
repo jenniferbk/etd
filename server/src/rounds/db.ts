@@ -17,6 +17,8 @@ export interface RoundRow {
   name: string;
   created_by: number;
   created_at: string;
+  /** 1 = practice round: coders see each other's codes while coding. */
+  practice: number;
 }
 
 export interface RoundDiagramRow {
@@ -68,18 +70,18 @@ export function codesDiagram(
 /** The diagram's open round (at most one, enforced by round_diagrams_open). */
 export function openRoundFor(db: Db, diagramId: number): {
   roundId: number; roundName: string; unlockedBy: number | null; unlockedAt: string | null;
-  reviewStartedAt: string | null;
+  reviewStartedAt: string | null; practice: number;
 } | null {
   const row = db
     .prepare(
-      `SELECT r.id AS roundId, r.name AS roundName, rd.unlocked_by AS unlockedBy,
+      `SELECT r.id AS roundId, r.name AS roundName, r.practice AS practice, rd.unlocked_by AS unlockedBy,
               rd.unlocked_at AS unlockedAt, rd.review_started_at AS reviewStartedAt
        FROM round_diagrams rd JOIN coding_rounds r ON r.id = rd.round_id
        WHERE rd.diagram_id = ? AND rd.removed_at IS NULL AND rd.finalized_at IS NULL`,
     )
     .get(diagramId) as {
       roundId: number; roundName: string; unlockedBy: number | null; unlockedAt: string | null;
-      reviewStartedAt: string | null;
+      reviewStartedAt: string | null; practice: number;
     } | undefined;
   return row ?? null;
 }

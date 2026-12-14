@@ -99,7 +99,27 @@ async function setup() {
        FROM consensus_codes WHERE round_id = ? AND diagram_id = ? ORDER BY move_id`,
     ).all(rid, did) as { moveId: string; supportType: string | null; category: string | null; subtype: string | null; updatedBy: number }[];
   const adminId = (db.prepare("SELECT id FROM users WHERE email = 'admin@test.edu'").get() as { id: number }).id;
+  /** A practice round "Practice 1" on a new diagram, coders A and B. */
+  const practiceRound = async () => {
+    const did = await mk('Practice diagram');
+    const r = await request(app).post('/api/groups/1/rounds').set(a)
+      .send({ name: 'Practice 1', diagramIds: [did], coderIds: [A.id, B.id], practice: true });
+    expect(r.status).toBe(200);
+    const prid = r.body.id as number;
+    const pbase = `/api/rounds/${prid}/diagrams/${did}`;
+    return {
+      prid, did,
+      putCode: (token: string, moveId: string, body: object) =>
+        request(app).put(`${pbase}/my-codes/${moveId}`).set(auth(token)).send(body),
+      codes: (token = adminToken) => request(app).get(`${pbase}/codes`).set(auth(token)),
+      startReview: () => request(app).post(`${pbase}/review`).set(a),
+      finalize: (codes: object[]) => request(app).post(`${pbase}/finalize`).set(a).send({ codes }),
+      unlock: () => request(app).post(`${pbase}/unlock`).set(a),
+      relock: () => request(app).post(`${pbase}/relock`).set(a),
+    };
+  };
   return {
+    practiceRound, mk,
     ...t, app, a, A, B, other, outsider, d1, d2, rid, adminId, putCode, submit, startReview, review, consensus,
     finalize, reopen, backToCoding, exportRound, doc, unlock, relock, ops, logRows, coderRows, consensusRows,
   };
@@ -490,6 +510,64 @@ describe('review', () => {
     expect((await startReview()).status).toBe(204);
     expect((await finalize([{ moveId: 'm1', supportType: 'other', category: null, subtype: null }])).status).toBe(200);
     expect((await backToCoding()).status).toBe(409);
+  });
+
+  it('practice round: /codes shows every coder\'s codes to any member while coding', async () => {
+    const { A, B, other, outsider, practiceRound } = await setup();
+    const p = await practiceRound();
+    expect((await p.putCode(A.token, 'm1', code({ note: 'torn', flagged: true }))).status).toBe(204);
+    expect((await p.putCode(B.token, 'm1', code({ supportType: 'other', category: 'cat-b', subtype: null }))).status)
+      .toBe(204);
+    for (const token of [A.token, B.token, other.token]) {
+      const r = await p.codes(token);
+      expect(r.status).toBe(200);
+      expect(r.body.coders).toEqual([
+        { userId: A.id, displayName: 'Coder A', removed: false, submitted: false },
+        { userId: B.id, displayName: 'Coder B', removed: false, submitted: false },
+      ]);
+      expect(r.body.codes).toEqual([
+        { userId: A.id, moveId: 'm1', supportType: 'question', category: 'cat-a', subtype: 'kind-a', note: 'torn', flagged: true },
+        { userId: B.id, moveId: 'm1', supportType: 'other', category: 'cat-b', subtype: null, note: '', flagged: false },
+      ]);
+    }
+    expect((await p.codes(outsider.token)).status).toBe(403);
+  });
+
+  it('/codes is refused for a normal round (403 not a practice round)', async () => {
+    const { app, a, rid, d1 } = await setup();
+    const r = await request(app).get(`/api/rounds/${rid}/diagrams/${d1}/codes`).set(a);
+    expect(r.status).toBe(403);
+    expect(r.body).toEqual({ error: 'not a practice round' });
+  });
+
+  it('/codes lists a removed coder as removed, with codes; leaves out codes on a deleted move', async () => {
+    const { app, a, A, B, practiceRound, ops } = await setup();
+    const p = await practiceRound();
+    expect((await p.putCode(A.token, 'm1', code())).status).toBe(204);
+    expect((await p.putCode(A.token, 'm2', code())).status).toBe(204);
+    expect((await p.putCode(B.token, 'm1', code())).status).toBe(204);
+    expect((await request(app).delete(`/api/rounds/${p.prid}/coders/${B.id}`).set(a)).status).toBe(204);
+    expect((await p.unlock()).status).toBe(204);
+    expect((await ops(p.did, [{ t: 'del', c: 'elements', id: 'm2' }])).status).toBe(200);
+    expect((await p.relock()).status).toBe(204);
+    const r = await p.codes();
+    expect(r.body.coders).toEqual([
+      { userId: A.id, displayName: 'Coder A', removed: false, submitted: false },
+      { userId: B.id, displayName: 'Coder B', removed: true, submitted: false },
+    ]);
+    expect(r.body.codes.map((c: any) => [c.userId, c.moveId])).toEqual([[A.id, 'm1'], [B.id, 'm1']]);
+  });
+
+  it('finalize labels a practice round\'s version "Practice consensus: <name>"', async () => {
+    const { app, a, practiceRound } = await setup();
+    const p = await practiceRound();
+    expect((await p.startReview()).status).toBe(204);
+    const r = await p.finalize([{ moveId: 'm1', supportType: 'other', category: null, subtype: null }]);
+    expect(r.status).toBe(200);
+    const versions = (await request(app).get(`/api/diagrams/${p.did}/versions`).set(a)).body;
+    expect(versions[0]).toMatchObject({ id: r.body.versionId, label: 'Practice consensus: Practice 1' });
+    const ctx = (await request(app).get(`/api/diagrams/${p.did}/round`).set(a)).body;
+    expect(ctx.lastFinalized).toMatchObject({ roundName: 'Practice 1', practice: true });
   });
 
   it('finalize/consensus refused outside review (409)', async () => {
