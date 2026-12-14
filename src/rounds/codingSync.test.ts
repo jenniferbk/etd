@@ -19,11 +19,13 @@ vi.mock('../utils/thumbnail', () => ({ captureThumbnail: () => undefined }));
 const api = vi.hoisted(() => ({
   putMyCode: vi.fn(),
   getRoundContext: vi.fn(),
+  getRoundCodes: vi.fn(),
 }));
 vi.mock('../api/rounds', async (orig) => ({
   ...(await orig<typeof import('../api/rounds')>()),
   putMyCode: api.putMyCode,
   getRoundContext: api.getRoundContext,
+  getRoundCodes: api.getRoundCodes,
 }));
 const reopen = vi.hoisted(() => vi.fn(async () => true));
 const opening = vi.hoisted(() => ({ now: false }));
@@ -42,6 +44,7 @@ import { useConfirmStore } from '../store/confirmStore';
 import { useRoundStore } from '../store/roundStore';
 import { useToastStore } from '../store/toastStore';
 import { overlayCodes } from './coding';
+import { usePracticeCodes } from './practiceCodes';
 import { flushCoding, hasUnsavedCodes, isCodingCanvas, settleCoding, startCodingSync, useCodingStore } from './codingSync';
 
 const ROUND = 3;
@@ -52,8 +55,10 @@ const move = (id: string) => ({
   position: { x: 0, y: 0 }, size: { width: 100, height: 40 },
 });
 
-const context = (state: 'coding' | 'review'): RoundContext => ({
-  current: { roundId: ROUND, roundName: 'Week 1', state, locked: true, unlockedBy: null, isCoder: true, submitted: false },
+const context = (state: 'coding' | 'review', practice = false): RoundContext => ({
+  current: {
+    roundId: ROUND, roundName: 'Week 1', state, locked: true, unlockedBy: null, isCoder: true, submitted: false, practice,
+  },
   lastFinalized: null,
   currentVersionId: 5,
 });
@@ -67,6 +72,7 @@ describe('coding sync', () => {
     vi.useFakeTimers();
     api.putMyCode.mockReset().mockResolvedValue(undefined);
     api.getRoundContext.mockReset().mockResolvedValue(context('coding'));
+    api.getRoundCodes.mockReset().mockResolvedValue({ coders: [], codes: [] });
     reopen.mockClear();
     useToastStore.getState().clearAll();
     const doc = overlayCodes({ name: 'Episode 4', elements: [move('m1'), move('m2')], connections: [], notes: [] }, []);
@@ -87,6 +93,27 @@ describe('coding sync', () => {
 
   const code = (id: string, supportType: 'question' | 'other', category: string) =>
     useDiagramStore.getState().setMoveCode(id, { supportType, category });
+
+  it('a normal round never fetches other coders\' codes', async () => {
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(api.getRoundCodes).not.toHaveBeenCalled();
+    expect(usePracticeCodes.getState().diagramId).toBeNull();
+  });
+
+  it('a practice round follows other coders\' codes until the coding copy stops', async () => {
+    useCodingStore.getState().stop();
+    useRoundStore.setState({ context: context('coding', true) });
+    api.getRoundContext.mockResolvedValue(context('coding', true));
+    useCodingStore.getState().start(ROUND, DIAGRAM, []);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.getRoundCodes).toHaveBeenCalledWith(ROUND, DIAGRAM);
+    expect(usePracticeCodes.getState().diagramId).toBe(DIAGRAM);
+    useCodingStore.getState().stop();
+    expect(usePracticeCodes.getState().diagramId).toBeNull();
+    const calls = api.getRoundCodes.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(api.getRoundCodes.mock.calls.length).toBe(calls);
+  });
 
   it('debounces edits into one PUT per move', async () => {
     code('m1', 'question', 'q1');
