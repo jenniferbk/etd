@@ -34,6 +34,7 @@ import { useToastStore } from '../store/toastStore';
 import type { DiagramElement } from '../types';
 import { EMPTY_META, layerCodesOf, metaOf, overlayCodes, pendingWrites, withCodesFrom, type MoveMeta } from './coding';
 import { modeFor } from './modes';
+import { startChangesPoll, stopChangesPoll } from './masterChanges';
 import { startPracticePoll, stopPracticePoll } from './practiceCodes';
 
 const DEBOUNCE_MS = 800;
@@ -98,6 +99,7 @@ function clearTimers(): void {
 function reset(): void {
   generation += 1;
   stopPracticePoll();
+  stopChangesPoll();
   clearTimers();
   detachWindow?.();
   detachWindow = null;
@@ -138,6 +140,8 @@ export const useCodingStore = create<CodingState>((set, get) => ({
     attachWindow(gen);
     // A practice round shows the other coders' codes while coding.
     if (getOpenRoundContext()?.current?.practice) startPracticePoll(roundId, diagramId);
+    // Every coding copy shows what changed in the master since the coder last checked.
+    startChangesPoll(roundId, diagramId);
   },
 
   stop() {

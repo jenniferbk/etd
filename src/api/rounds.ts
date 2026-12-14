@@ -6,7 +6,7 @@ import type { LiveDoc } from '../live/ops';
 export type SupportType = 'action' | 'question' | 'other';
 export type DiagramRoundState = 'coding' | 'review' | 'finalized' | 'removed';
 export interface RoundCoder { userId: number; displayName: string; removed: boolean }
-export interface RoundDiagramCoder { userId: number; coded: number; submitted: boolean }
+export interface RoundDiagramCoder { userId: number; coded: number; submitted: boolean; uncheckedChanges: number }
 export interface RoundDiagram {
   diagramId: number; title: string; state: DiagramRoundState; unlockedBy: string | null;
   totalMoves: number; coders: RoundDiagramCoder[];
@@ -60,6 +60,21 @@ export interface RoundCodes {
   codes: (LayerCode & { userId: number })[];
 }
 export interface RoundCandidate { diagramId: number; title: string }
+
+/** What counts as a change to a master element (server/src/rounds/changes.ts). */
+export interface Fingerprint {
+  text: string; label: string; image: boolean; speaker: string; contributor: string; time: string; kind: string; attached: string;
+}
+export type ChangeAspect = 'text' | 'speaker' | 'time' | 'kind' | 'attached';
+/** One master change marked in the coder's copy; `code` is the coder's code on a removed move. */
+export interface MasterChange {
+  elementId: string;
+  status: 'new' | 'changed' | 'removed';
+  aspects: ChangeAspect[];
+  before: Fingerprint | null;
+  after: Fingerprint | null;
+  code?: { supportType: SupportType; category: string | null; subtype: string | null };
+}
 /** A consensus pick; a null type is an explicit blank. */
 export interface ConsensusCode { supportType: SupportType | null; category: string | null; subtype: string | null }
 export interface FinalCode { moveId: string; supportType: SupportType; category: string | null; subtype: string | null }
@@ -128,6 +143,10 @@ export const deleteRound = (rid: number) => api<void>(`/api/rounds/${rid}`, { me
 
 /** Practice rounds only: every coder's codes while coding. */
 export const getRoundCodes = (rid: number, did: number) => api<RoundCodes>(`${roundDiagram(rid, did)}/codes`);
+export const getChanges = (rid: number, did: number) =>
+  api<{ changes: MasterChange[] }>(`${roundDiagram(rid, did)}/changes`);
+export const checkChange = (rid: number, did: number, elementId: string, after: Fingerprint | null) =>
+  api<void>(`${roundDiagram(rid, did)}/changes/${encodeURIComponent(elementId)}/check`, { method: 'POST', body: { after } });
 
 export const getReview = (rid: number, did: number) => api<ReviewState>(`${roundDiagram(rid, did)}/review`);
 

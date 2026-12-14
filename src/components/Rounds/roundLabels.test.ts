@@ -3,6 +3,7 @@ import type { RoundDiagram, RoundSummary } from '../../api/rounds';
 import {
   badgeText, coderStatusLabel, everyoneSubmitted, finalizeMessage, membersNotInRound, reopenMessage, roundCountsLabel,
   backToCodingMessage, canDeleteRound, deleteRoundMessage, practiceCodingText, startReviewMessage, uncodedSubmitMessage, unsubmittedNames,
+  aspectLabel, changeTag, changesButtonText, uncheckedLabel, uncheckedNames,
 } from './roundLabels';
 
 const diagram = (over: Partial<RoundDiagram> = {}): RoundDiagram => ({
@@ -176,5 +177,40 @@ describe('delete round', () => {
       'Delete test round hi guys? It has no diagrams left, so it disappears from the Rounds list. '
       + 'Its record (including any codes from removed diagrams) stays on the server.',
     );
+  });
+});
+
+describe('master change marks', () => {
+  it('tags and aspects', () => {
+    expect([changeTag('new'), changeTag('changed'), changeTag('removed')]).toEqual(['New', 'Changed', 'Removed']);
+    expect((['text', 'speaker', 'time', 'kind', 'attached'] as const).map(aspectLabel))
+      .toEqual(['Text', 'Speaker', 'Time', 'Kind', 'Attached to']);
+  });
+
+  it('counts', () => {
+    expect(changesButtonText(1)).toBe('1 change from the master');
+    expect(changesButtonText(3)).toBe('3 changes from the master');
+    expect(uncheckedLabel(1)).toBe('1 change not checked');
+    expect(uncheckedLabel(2)).toBe('2 changes not checked');
+  });
+
+  it('names coders with unchecked changes, and Start review says so', () => {
+    const round = {
+      id: 1, name: 'R', createdAt: '', createdBy: '', practice: false,
+      coders: [{ userId: 1, displayName: 'Ana', removed: false }, { userId: 2, displayName: 'Ben', removed: false }],
+      diagrams: [],
+    };
+    const d = {
+      diagramId: 5, title: 'One', state: 'coding' as const, unlockedBy: null, totalMoves: 3,
+      coders: [
+        { userId: 1, coded: 3, submitted: true, uncheckedChanges: 2 },
+        { userId: 2, coded: 3, submitted: true, uncheckedChanges: 0 },
+      ],
+    };
+    expect(uncheckedNames(d, round)).toEqual(['Ana']);
+    expect(startReviewMessage('One', [], ['Ana'])).toBe(
+      "Start review for One? Everyone's codes freeze.\n\nNot everyone has checked the master's changes (Ana).",
+    );
+    expect(startReviewMessage('One', ['Ben'], [])).toBe(startReviewMessage('One', ['Ben']));
   });
 });

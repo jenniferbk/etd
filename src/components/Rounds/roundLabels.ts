@@ -38,9 +38,38 @@ export function unsubmittedNames(d: RoundDiagram, round: RoundSummary): string[]
   return d.coders.filter((c) => !c.submitted).map((c) => names.get(c.userId) ?? `User ${c.userId}`);
 }
 
-export function startReviewMessage(title: string, notSubmitted: string[]): string {
-  if (notSubmitted.length === 0) return `Start review for ${title}? Everyone's codes freeze.`;
-  return `Not everyone has submitted (${notSubmitted.join(', ')}). Start review anyway? Their current codes will count and freeze.`;
+/** Display names of the diagram's coders who haven't checked every master change. */
+export function uncheckedNames(d: RoundDiagram, round: RoundSummary): string[] {
+  const names = new Map(round.coders.map((c) => [c.userId, c.displayName]));
+  return d.coders.filter((c) => (c.uncheckedChanges ?? 0) > 0).map((c) => names.get(c.userId) ?? `User ${c.userId}`);
+}
+
+export function startReviewMessage(title: string, notSubmitted: string[], unchecked: string[] = []): string {
+  const message = notSubmitted.length === 0
+    ? `Start review for ${title}? Everyone's codes freeze.`
+    : `Not everyone has submitted (${notSubmitted.join(', ')}). Start review anyway? Their current codes will count and freeze.`;
+  if (unchecked.length === 0) return message;
+  return `${message}\n\nNot everyone has checked the master's changes (${unchecked.join(', ')}).`;
+}
+
+// ---- master change marks ----
+
+export function changeTag(status: 'new' | 'changed' | 'removed'): string {
+  return status === 'new' ? 'New' : status === 'changed' ? 'Changed' : 'Removed';
+}
+
+export function aspectLabel(aspect: 'text' | 'speaker' | 'time' | 'kind' | 'attached'): string {
+  return { text: 'Text', speaker: 'Speaker', time: 'Time', kind: 'Kind', attached: 'Attached to' }[aspect];
+}
+
+/** The coding banner's button. */
+export function changesButtonText(n: number): string {
+  return n === 1 ? '1 change from the master' : `${n} changes from the master`;
+}
+
+/** The round page, beside a coder's progress. */
+export function uncheckedLabel(n: number): string {
+  return n === 1 ? '1 change not checked' : `${n} changes not checked`;
 }
 
 /** The coding banner in a practice round. */

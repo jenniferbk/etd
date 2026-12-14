@@ -18,6 +18,7 @@ const MESSAGE_MAP: Record<string, string> = {
     'Only a group admin can permanently delete a diagram.',
   'review has started': 'Review has started for this diagram, so codes can no longer change.',
   'not a coder in this round': "You aren't a coder for this diagram in this round.",
+  'changed again': 'This changed again since you looked. Look at the new version, then click Checked.',
 };
 
 // Exact message from server/src/rounds/lock.ts; the body names the round.
