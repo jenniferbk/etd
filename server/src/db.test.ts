@@ -98,6 +98,21 @@ describe('openDb', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it('adds round_diagrams.settled_json to an old database', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'etd-db-'));
+    const path = join(dir, 'old.db');
+    openDb(path).close();
+    const old = new Database(path);
+    old.exec('ALTER TABLE round_diagrams DROP COLUMN settled_json; DROP TABLE coder_baselines; DROP TABLE coder_checks;');
+    old.close();
+    const db = openDb(path);
+    const cols = (db.prepare('PRAGMA table_info(round_diagrams)').all() as { name: string }[]).map((c) => c.name);
+    expect(cols).toContain('settled_json');
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE name IN ('coder_baselines','coder_checks')").all()).toHaveLength(2);
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   it('adds coding_rounds.deleted_at and deleted_by to an old database', () => {
     const dir = mkdtempSync(join(tmpdir(), 'etd-db-'));
     const path = join(dir, 'old.db');

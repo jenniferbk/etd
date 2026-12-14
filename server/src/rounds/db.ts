@@ -9,7 +9,7 @@ export type DiagramRoundState = 'coding' | 'review' | 'finalized' | 'removed';
 export type RoundAction =
   | 'create' | 'rename' | 'addDiagram' | 'removeDiagram' | 'addCoder' | 'removeCoder'
   | 'unlock' | 'relock' | 'submit' | 'unsubmit' | 'startReview' | 'backToCoding' | 'consensus' | 'finalize'
-  | 'reopen' | 'delete';
+  | 'reopen' | 'delete' | 'checkChange';
 
 export interface RoundRow {
   id: number;
@@ -35,6 +35,8 @@ export interface RoundDiagramRow {
   review_started_by: number | null;
   finalized_at: string | null;
   finalized_version_id: number | null;
+  /** Fingerprints of the settled master (at join and each Relock); null on rows from before marks. */
+  settled_json: string | null;
 }
 
 export interface RoundCoderRow {

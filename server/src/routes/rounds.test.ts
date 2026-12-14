@@ -79,8 +79,8 @@ describe('coding rounds', () => {
     });
     expect(round.diagrams[0].coders).toHaveLength(2);
     expect(round.diagrams[0].coders).toEqual(expect.arrayContaining([
-      { userId: adminId, coded: 0, submitted: false },
-      { userId: m1.id, coded: 0, submitted: false },
+      { userId: adminId, coded: 0, submitted: false, uncheckedChanges: 0 },
+      { userId: m1.id, coded: 0, submitted: false, uncheckedChanges: 0 },
     ]));
   });
 
@@ -194,7 +194,7 @@ describe('coding rounds', () => {
       .run(first.body.id, d1, adminId);
     const list = await request(app).get('/api/groups/1/rounds').set(auth(adminToken));
     expect(list.body.map((r: any) => r.name)).toEqual(['Second', 'First']);
-    expect(list.body[1].diagrams[0].coders).toEqual([{ userId: adminId, coded: 1, submitted: true }]);
+    expect(list.body[1].diagrams[0].coders).toEqual([{ userId: adminId, coded: 1, submitted: true, uncheckedChanges: 0 }]);
   });
 
   it('candidates are vetted, not trashed, not in an open round', async () => {

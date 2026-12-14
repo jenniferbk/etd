@@ -10,6 +10,8 @@ import { getRole } from '../access.js';
 import type { Db } from '../db.js';
 import type { LiveRooms } from '../live.js';
 import type { LiveDoc, Op } from '../liveOps.js';
+import { isDeepStrictEqual } from 'node:util';
+import { compareChanges, fingerprintsOf, type Change, type Fingerprint, type Reference } from '../rounds/changes.js';
 import { movesOf } from '../rounds/moves.js';
 import {
   codedCount, codesDiagram, currentSnapshot, currentVersionIdOf, diagramState, isOpenState,
@@ -18,7 +20,7 @@ import {
 } from '../rounds/db.js';
 
 interface RoundCoder { userId: number; displayName: string; removed: boolean }
-interface RoundDiagramCoder { userId: number; coded: number; submitted: boolean }
+interface RoundDiagramCoder { userId: number; coded: number; submitted: boolean; uncheckedChanges: number }
 interface RoundDiagram {
   diagramId: number; title: string; state: DiagramRoundState; unlockedBy: string | null; totalMoves: number;
   coders: RoundDiagramCoder[];
@@ -181,6 +183,47 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
     }
   }
 
+  // ---- master change marks (spec 2026-12-14-master-change-marks-design.md) ----
+
+  /** Saves the master's fingerprints as the diagram's settled master: when it
+   *  joins the round (create, add, re-add) and at each Relock. */
+  function settle(roundId: number, diagramId: number): Record<string, Fingerprint> {
+    const settled = fingerprintsOf(currentSnapshot(db, live, diagramId));
+    db.prepare('UPDATE round_diagrams SET settled_json = ? WHERE round_id = ? AND diagram_id = ?')
+      .run(JSON.stringify(settled), roundId, diagramId);
+    return settled;
+  }
+
+  /** The settled master; rows from before marks settle on first use. */
+  function settledOf(rd: RoundDiagramRow): Record<string, Fingerprint> {
+    if (rd.settled_json !== null) return JSON.parse(rd.settled_json) as Record<string, Fingerprint>;
+    return settle(rd.round_id, rd.diagram_id);
+  }
+
+  /** A coder's marks on one diagram. Their starting point is the settled
+   *  master the first time it's needed, and never changes after that (a
+   *  coder or diagram removed and added back keeps it). */
+  function changesFor(rd: RoundDiagramRow, userId: number): Change[] {
+    const settled = settledOf(rd);
+    const row = db
+      .prepare('SELECT fingerprints_json AS j FROM coder_baselines WHERE round_id = ? AND diagram_id = ? AND user_id = ?')
+      .get(rd.round_id, rd.diagram_id, userId) as { j: string } | undefined;
+    let baseline: Record<string, Fingerprint>;
+    if (row) {
+      baseline = JSON.parse(row.j) as Record<string, Fingerprint>;
+    } else {
+      baseline = settled;
+      db.prepare('INSERT INTO coder_baselines (round_id, diagram_id, user_id, fingerprints_json) VALUES (?, ?, ?, ?)')
+        .run(rd.round_id, rd.diagram_id, userId, JSON.stringify(settled));
+    }
+    const checks: Record<string, Reference> = {};
+    const rows = db
+      .prepare('SELECT element_id AS id, reference_json AS j FROM coder_checks WHERE round_id = ? AND diagram_id = ? AND user_id = ?')
+      .all(rd.round_id, rd.diagram_id, userId) as { id: string; j: string }[];
+    for (const r of rows) checks[r.id] = JSON.parse(r.j) as Reference;
+    return compareChanges(baseline, checks, settled);
+  }
+
   function summaryOf(round: RoundRow): RoundSummary {
     const createdBy = db.prepare('SELECT display_name AS n FROM users WHERE id = ?').get(round.created_by) as
       | { n: string } | undefined;
@@ -217,6 +260,7 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
             userId: c.user_id,
             coded: codedCount(db, round.id, rd.diagram_id, c.user_id, moveIds),
             submitted: isSubmitted(db, round.id, rd.diagram_id, c.user_id),
+            uncheckedChanges: diagramState(rd) === 'coding' ? changesFor(rd, c.user_id).length : 0,
           })),
         };
       }),
@@ -268,7 +312,10 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
           .run(groupId, parsed.data.name, req.user!.id, practice ? 1 : 0).lastInsertRowid,
       );
       const addDiagram = db.prepare('INSERT INTO round_diagrams (round_id, diagram_id) VALUES (?, ?)');
-      for (const id of diagramIds) addDiagram.run(roundId, id);
+      for (const id of diagramIds) {
+        addDiagram.run(roundId, id);
+        settle(roundId, id);
+      }
       const addCoder = db.prepare('INSERT INTO round_coders (round_id, user_id) VALUES (?, ?)');
       for (const id of coderIds) addCoder.run(roundId, id);
       writeRoundLog(db, roundId, null, req.user!.id, 'create', { name: parsed.data.name, diagramIds, coderIds, practice });
@@ -339,6 +386,9 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
       } else {
         db.prepare('INSERT INTO round_diagrams (round_id, diagram_id) VALUES (?, ?)').run(round.id, diagramId);
       }
+      // Coders' starting points and checks stay, so edits made while it was
+      // out of the round are marked for coders who had coded it.
+      settle(round.id, diagramId);
       writeRoundLog(db, round.id, diagramId, req.user!.id, 'addDiagram', { readded: existing !== undefined });
     }, { diagramId });
     if (!ok) return;
@@ -409,6 +459,8 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
         } else {
           db.prepare('UPDATE round_diagrams SET unlocked_by = NULL, unlocked_at = NULL WHERE round_id = ? AND diagram_id = ?')
             .run(round.id, diagramId);
+          // The fix is done: coders' marks now compare against it.
+          settle(round.id, diagramId);
         }
         writeRoundLog(db, round.id, diagramId, req.user!.id, action);
       });
@@ -657,6 +709,54 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
   });
 
   // Submit / take back. Repeating either is a no-op (not logged again).
+  // The caller's marks: the settled master against what they last checked.
+  // A removed move carries the code the caller had given it.
+  router.get('/rounds/:rid/diagrams/:did/changes', (req, res) => {
+    const layer = layerFor(req, res);
+    if (!layer) return;
+    const { round, rd } = layer;
+    const codeOf = db.prepare(
+      `SELECT support_type AS supportType, category, subtype FROM coder_codes
+       WHERE round_id = ? AND diagram_id = ? AND move_id = ? AND user_id = ?`,
+    );
+    const changes = changesFor(rd, req.user!.id).map((c) => {
+      if (c.status !== 'removed') return c;
+      const code = codeOf.get(round.id, rd.diagram_id, c.elementId, req.user!.id);
+      return code ? { ...c, code } : c;
+    });
+    res.json({ changes });
+  });
+
+  // Checked: the caller has looked at this change. `after` is what they saw
+  // (null for a removal); if the element has changed since, 409 'changed again'.
+  router.post('/rounds/:rid/diagrams/:did/changes/:elementId/check', (req, res) => {
+    const layer = layerFor(req, res);
+    if (!layer) return;
+    const { round, rd } = layer;
+    const parsed = z.object({ after: z.record(z.string(), z.unknown()).nullable() }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'invalid request' });
+      return;
+    }
+    const elementId = req.params.elementId;
+    const mark = changesFor(rd, req.user!.id).find((c) => c.elementId === elementId);
+    if (!mark) {
+      res.status(404).json({ error: 'no change to check' });
+      return;
+    }
+    if (!isDeepStrictEqual(mark.after, parsed.data.after)) {
+      res.status(409).json({ error: 'changed again' });
+      return;
+    }
+    db.prepare(
+      `INSERT INTO coder_checks (round_id, diagram_id, user_id, element_id, reference_json) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (round_id, diagram_id, user_id, element_id)
+       DO UPDATE SET reference_json = excluded.reference_json, checked_at = datetime('now')`,
+    ).run(round.id, rd.diagram_id, req.user!.id, elementId, JSON.stringify(mark.after ?? { removed: true }));
+    writeRoundLog(db, round.id, rd.diagram_id, req.user!.id, 'checkChange', { elementId, status: mark.status });
+    res.status(204).end();
+  });
+
   router.post('/rounds/:rid/diagrams/:did/submit', (req, res) => {
     const layer = layerFor(req, res);
     if (!layer) return;

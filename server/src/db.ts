@@ -125,6 +125,7 @@ CREATE TABLE IF NOT EXISTS round_diagrams (
   review_started_by INTEGER,
   finalized_at TEXT,
   finalized_version_id INTEGER,
+  settled_json TEXT,
   PRIMARY KEY (round_id, diagram_id)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS round_diagrams_open ON round_diagrams (diagram_id)
@@ -166,6 +167,23 @@ CREATE TABLE IF NOT EXISTS consensus_codes (
   updated_by INTEGER NOT NULL,
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (round_id, diagram_id, move_id)
+);
+CREATE TABLE IF NOT EXISTS coder_baselines (
+  round_id INTEGER NOT NULL,
+  diagram_id INTEGER NOT NULL,
+  user_id INTEGER NOT NULL,
+  fingerprints_json TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (round_id, diagram_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS coder_checks (
+  round_id INTEGER NOT NULL,
+  diagram_id INTEGER NOT NULL,
+  user_id INTEGER NOT NULL,
+  element_id TEXT NOT NULL,
+  reference_json TEXT NOT NULL,
+  checked_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (round_id, diagram_id, user_id, element_id)
 );
 CREATE TABLE IF NOT EXISTS round_log (
   id INTEGER PRIMARY KEY,
@@ -226,6 +244,8 @@ function migrate(db: Db): void {
   // (soft: kept with its log, hidden everywhere).
   if (!roundCols.has('deleted_at')) db.exec('ALTER TABLE coding_rounds ADD COLUMN deleted_at TEXT');
   if (!roundCols.has('deleted_by')) db.exec('ALTER TABLE coding_rounds ADD COLUMN deleted_by INTEGER');
+  const rdCols = new Set((db.prepare('PRAGMA table_info(round_diagrams)').all() as { name: string }[]).map((c) => c.name));
+  if (!rdCols.has('settled_json')) db.exec('ALTER TABLE round_diagrams ADD COLUMN settled_json TEXT');
   // A permanently erased diagram's round records are marked removed, so a new
   // diagram that reuses its id (SQLite reuses the highest id) never inherits
   // them. Erase does this since 2026-12-14; this catches earlier erases.

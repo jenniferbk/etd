@@ -211,6 +211,18 @@ for it afterwards; its rows and log stay. Coders' codes, private notes, flags, c
 picks, and the round log are never deleted, so back them up with the rest of
 the database (Section 7).
 
+Master change marks: when a diagram joins a round and at each Relock, the
+server saves fingerprints of its elements (text, speaker, time, kind, what
+it's attached to; never layout) in `round_diagrams.settled_json` (added to an
+existing database on start). `GET /api/rounds/:rid/diagrams/:did/changes`
+gives the calling coder the elements that are new, changed, or removed since
+they last checked them, or since their starting point (`coder_baselines`,
+saved the first time it's needed). `POST
+.../changes/:elementId/check` with `{ "after": <the change's after, or null>
+}` records a check in `coder_checks` (409 `changed again` if the element
+changed since). The round list gives each coder's `uncheckedChanges` for
+diagrams in coding.
+
 ## 4. COMS Mac setup
 
 This assumes a shared Mac in the COMS lab that stays powered on and logged
