@@ -22,13 +22,34 @@ describe('Displays subtype default style', () => {
     expect(style.backgroundColor).toBe('#FFFFFF');
   });
 
-  it('other Other subtypes keep the yellow rounded rectangle', () => {
+  it('other Other subtypes are white dashed ellipses too', () => {
     const cfg = createCurrentDefaults();
     for (const id of ['suggests', 'summarizes', 'restates', 'highlights', 'validates', undefined]) {
       const style = resolveSupportStyle(other(id), cfg);
-      expect(style.borderShape).toBe('rounded');
-      expect(style.backgroundColor).toBe('#FFFACD');
+      expect(style.borderShape).toBe('ellipse');
+      expect(style.borderStyle).toBe('dashed');
+      expect(style.backgroundColor).toBe('#FFFFFF');
     }
+  });
+});
+
+describe('current responsive-move defaults (2026-12-14)', () => {
+  it('current defaults draw responsive moves as dashed ellipses; Action cream, Question and Other white', () => {
+    const { supportTypes } = createCurrentDefaults();
+    expect(supportTypes.action).toEqual({ label: 'Action', borderStyle: 'dashed', borderShape: 'ellipse', backgroundColor: '#FFF8DC' });
+    expect(supportTypes.question).toEqual({ label: 'Question', borderStyle: 'dashed', borderShape: 'ellipse', backgroundColor: '#FFFFFF' });
+    expect(supportTypes.other).toEqual({ label: 'Other', borderStyle: 'dashed', borderShape: 'ellipse', backgroundColor: '#FFFFFF' });
+  });
+
+  it('teacher moves keep a red border and student moves a blue one', () => {
+    const cfg = createCurrentDefaults();
+    expect(resolveSupportStyle(other(), cfg).borderColor).toBe('#CC0000');
+    expect(resolveSupportStyle({ ...other(), contributor: 'student' }, cfg).borderColor).toBe('#0000CD');
+  });
+
+  it('the frozen v1.2 migration defaults are unchanged', () => {
+    expect(createV1_2_MigrationDefaults().supportTypes.question.backgroundColor).toBe('#E0FFFF');
+    expect(createV1_2_MigrationDefaults().supportTypes.other.borderShape).toBe('rounded');
   });
 
   it('migrates v1.2 frozen defaults without mutating the frozen factory', () => {
@@ -54,7 +75,9 @@ describe('Displays subtype default style', () => {
     expect(applySubtypeStyleMigration(cfg)).toBe(cfg);
     cfg.subtypes.other[0] = { id: 'displays', label: 'Displays', style: {} };
     expect(applySubtypeStyleMigration(cfg)).toBe(cfg);
-    expect(resolveSupportStyle(other('displays'), cfg).borderShape).toBe('rounded');
+    // A cleared override falls back to the Other type's style (an ellipse since 2026-12-14).
+    expect(resolveSupportStyle(other('displays'), cfg).borderShape).toBe('ellipse');
+    expect(resolveSupportStyle(other('displays'), cfg).borderStyle).toBe('dashed');
   });
 
   it('student contributor still gets a dashed border on Displays', () => {

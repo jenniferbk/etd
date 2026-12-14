@@ -104,10 +104,13 @@ export function createCurrentDefaults(): StyleConfig {
       qualifier: { label: 'Qualifier', borderStyle: 'solid', borderShape: 'rectangle', backgroundColor: '#FFFFFF' },
       rebuttal:  { label: 'Rebuttal',  borderStyle: 'solid', borderShape: 'rectangle', backgroundColor: '#FFFFFF' },
     },
+    // 2026-12-14 (Anna Conner): every responsive move a dashed ellipse; an
+    // uncoded one (Action) cream so it stands out. Border color stays by
+    // contributor (teacher red, student blue).
     supportTypes: {
-      action:   { label: 'Action',   borderStyle: 'solid', borderShape: 'ellipse', backgroundColor: '#FFFFFF' },
-      question: { label: 'Question', borderStyle: 'solid', borderShape: 'rounded', backgroundColor: '#E0FFFF' },
-      other:    { label: 'Other',    borderStyle: 'solid', borderShape: 'rounded', backgroundColor: '#FFFACD' },
+      action:   { label: 'Action',   borderStyle: 'dashed', borderShape: 'ellipse', backgroundColor: '#FFF8DC' },
+      question: { label: 'Question', borderStyle: 'dashed', borderShape: 'ellipse', backgroundColor: '#FFFFFF' },
+      other:    { label: 'Other',    borderStyle: 'dashed', borderShape: 'ellipse', backgroundColor: '#FFFFFF' },
     },
     subtypes: {
       action:   [],
