@@ -14,6 +14,7 @@ import { nameForLoadedFile } from '../../utils/saveDiagram';
 import { WorkspaceHeader } from './WorkspaceHeader';
 import { DiagramCard } from './DiagramCard';
 import { PeoplePage } from './PeoplePage';
+import { ArchivePage } from './ArchivePage';
 import { TrashPage } from './TrashPage';
 import { LibraryDataPage } from './LibraryDataPage';
 import { openLibraryDiagram } from './openLibraryDiagram';
@@ -256,6 +257,8 @@ export function Workspace() {
         effectiveGroupId !== null && <PeoplePage groupId={effectiveGroupId} groupName={selectedGroup?.name ?? ''} />
       ) : workspaceTab === 'trash' ? (
         effectiveGroupId !== null && <TrashPage groupId={effectiveGroupId} />
+      ) : workspaceTab === 'archive' ? (
+        effectiveGroupId !== null && <ArchivePage groupId={effectiveGroupId} />
       ) : workspaceTab === 'data' ? (
         effectiveGroupId !== null && <LibraryDataPage groupId={effectiveGroupId} />
       ) : workspaceTab === 'codebook' ? (

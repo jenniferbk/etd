@@ -22,11 +22,15 @@ const MESSAGE_MAP: Record<string, string> = {
 
 // Exact message from server/src/rounds/lock.ts; the body names the round.
 const LOCK_ERROR = 'diagram is locked for coding';
+// Exact message from server/src/routes/diagrams.ts (an archived diagram is read-only).
+const ARCHIVED_ERROR = 'diagram is archived';
+const ARCHIVED_MESSAGE = 'This diagram is archived and read-only. Unarchive it to edit.';
 
-/** The server refused a write because the diagram is locked for coding
- *  (400 on /live/ops, 423 on every other write path). */
+/** The server refused a write because the diagram is locked for coding or
+ *  archived (400 on /live/ops, 423 on every other write path). Either way
+ *  this tab's round context (which carries both) is stale. */
 export function isLockError(err: unknown): boolean {
-  return err instanceof ApiError && err.message === LOCK_ERROR;
+  return err instanceof ApiError && (err.message === LOCK_ERROR || err.message === ARCHIVED_ERROR);
 }
 
 function lockMessage(body: unknown): string {
@@ -41,6 +45,7 @@ export function friendlyError(
   fallback = 'Something went wrong — please try again.',
 ): string {
   if (err instanceof ApiError) {
+    if (err.message === ARCHIVED_ERROR) return ARCHIVED_MESSAGE;
     if (isLockError(err)) return lockMessage(err.body);
     return MESSAGE_MAP[err.message] ?? err.message;
   }

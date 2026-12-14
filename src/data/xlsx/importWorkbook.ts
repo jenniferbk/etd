@@ -319,7 +319,7 @@ export function planImport(read: ReadWorkbook, current: Map<number, LiveDoc | nu
     if (!got) continue;
     const row = got.cell.row;
     const sheet = got.value as SupportType;
-    if (!doc) { skip(row, 'diagramMissing', `Row ${row}: ${diagramName(d)} is no longer in this group.`); continue; }
+    if (!doc) { skip(row, 'diagramMissing', `Row ${row}: ${diagramName(d)} is no longer in this group (archived, in the trash, or deleted).`); continue; }
     if (!el) { skip(row, 'moveDeleted', `Row ${row}: the move was deleted from ${diagramName(d)} since the export.`); continue; }
     if (sheet === 'action') { skip(row, 'invalidValue', `Row ${row}: ${where()} can only be set to Question or Other.`); continue; }
     const cur = asSupportType(el.supportType);
@@ -368,7 +368,7 @@ export function planImport(read: ReadWorkbook, current: Map<number, LiveDoc | nu
       continue;
     }
     const row = got.cell.row;
-    if (!doc) { reject(); skip(row, 'diagramMissing', `Row ${row}: ${diagramName(d)} is no longer in this group.`); continue; }
+    if (!doc) { reject(); skip(row, 'diagramMissing', `Row ${row}: ${diagramName(d)} is no longer in this group (archived, in the trash, or deleted).`); continue; }
     if (!el) { reject(); skip(row, 'moveDeleted', `Row ${row}: the move was deleted from ${diagramName(d)} since the export.`); continue; }
     const cur = asSupportType(el.supportType);
     const at = rowType(d, t.moveId, t.slot, cur);
@@ -434,7 +434,7 @@ export function planImport(read: ReadWorkbook, current: Map<number, LiveDoc | nu
       if (!got) continue;
       const row = got.cell.row;
       const slot = (got.cell.target as { slot: MoveSlot }).slot;
-      if (!doc) { skip(row, 'diagramMissing', `Row ${row}: ${diagramName(d)} is no longer in this group.`); continue; }
+      if (!doc) { skip(row, 'diagramMissing', `Row ${row}: ${diagramName(d)} is no longer in this group (archived, in the trash, or deleted).`); continue; }
       if (!el) { skip(row, 'moveDeleted', `Row ${row}: the move was deleted from ${diagramName(d)} since the export.`); continue; }
       const cur = asSupportType(el.supportType);
       const at = rowType(d, t.moveId, slot, cur);
@@ -510,7 +510,7 @@ export function planImport(read: ReadWorkbook, current: Map<number, LiveDoc | nu
       const got = reduce(key, cells, (v) => normalizeEpisode(field, v), (v, o) => v === o.value, where, 'conflictingEpisodeValues');
       if (!got) continue;
       const row = got.cell.row;
-      if (!doc) { skip(row, 'diagramMissing', `Row ${row}: ${diagramName(d)} is no longer in this group.`); continue; }
+      if (!doc) { skip(row, 'diagramMissing', `Row ${row}: ${diagramName(d)} is no longer in this group (archived, in the trash, or deleted).`); continue; }
       const stored = String(doc.episode?.[field] ?? '');
       if (got.value === stored) continue;
       // Clip's exported value was the suggestion when blank; compare like with like.

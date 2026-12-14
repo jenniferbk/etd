@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { ChevronLeft, ChevronRight, Lock, LockOpen, PencilLine, Users } from 'lucide-react';
+import { Archive, ChevronLeft, ChevronRight, Lock, LockOpen, PencilLine, Users } from 'lucide-react';
+import { unarchiveDiagram } from '../../api/archive';
 import { friendlyError } from '../../api/friendlyError';
 import {
   backToCoding, finalizeDiagram, getReview, listRounds, relockDiagram, startReview, submitDiagram, unlockDiagram, unsubmitDiagram,
@@ -48,6 +49,8 @@ export function RoundBanner() {
 
   const current = context?.current ?? null;
   if (diagramId === null) return null;
+  // Archived: read-only until unarchived (never in an open round).
+  if (context?.archived) return <ArchivedBar diagramId={diagramId} title={title} />;
   if (mode === 'coding') {
     return current ? <CodingBar current={current} diagramId={diagramId} title={title} /> : null;
   }
@@ -450,6 +453,32 @@ function CodingBar({ current, diagramId, title }: {
 }
 
 /** The banner row: icon, message, then the buttons. */
+function ArchivedBar({ diagramId, title }: { diagramId: number; title: string }) {
+  const [busy, setBusy] = useState(false);
+  const unarchive = async () => {
+    setBusy(true);
+    try {
+      await unarchiveDiagram(diagramId);
+      useToastStore.getState().addToast('info', `Unarchived ${title}.`);
+      await useRoundStore.getState().loadContext(diagramId);
+    } catch (err) {
+      useToastStore.getState().addToast('error', friendlyError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Bar
+      icon={<Archive size={16} style={{ color: theme.colors.warning, flexShrink: 0 }} aria-hidden />}
+      message="Archived · read-only. Unarchive it to edit."
+    >
+      <button onClick={() => void unarchive()} disabled={busy} className={buttonClass} style={secondaryStyle}>
+        Unarchive
+      </button>
+    </Bar>
+  );
+}
+
 function Bar({ icon, message, practice = false, children }: {
   icon: ReactNode; message: string; practice?: boolean; children?: ReactNode;
 }) {

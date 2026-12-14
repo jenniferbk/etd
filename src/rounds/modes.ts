@@ -22,10 +22,13 @@ const CODING: Permissions = { content: false, layout: false, codes: true, notes:
 const LOCKED: Permissions = { content: false, layout: true, codes: false, notes: true, status: false };
 // Unlocked to fix: everything but Status, which stays vetted while the round is open.
 const UNLOCKED: Permissions = { content: true, layout: true, codes: true, notes: true, status: false };
+// Archived: kept for the record, read-only until unarchived.
+const NONE: Permissions = { content: false, layout: false, codes: false, notes: false, status: false };
 
 /** coding → only the coder's own codes; an open round's locked diagram → layout
  *  and notes; unlocked to fix → everything except Status; no open round → everything. */
 export function permissionsFor(mode: DiagramMode, ctx: RoundContext | null): Permissions {
+  if (ctx?.archived) return NONE;
   if (mode === 'coding') return CODING;
   const current = ctx?.current ?? null;
   if (current === null) return ALL;

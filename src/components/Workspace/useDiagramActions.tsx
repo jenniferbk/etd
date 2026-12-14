@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { Pencil, Download, Trash2, FolderInput } from 'lucide-react';
+import { Pencil, Download, Trash2, FolderInput, Archive } from 'lucide-react';
+import { archiveDiagram } from '../../api/archive';
+import { archiveMessage } from './archiveLabels';
 import { api } from '../../api/client';
 import { friendlyError } from '../../api/friendlyError';
 import type { CloudDiagram, DiagramListItem, FolderListItem } from '../../api/types';
@@ -84,11 +86,25 @@ export function useDiagramActions(
     }
   };
 
+  // Archive: a deprecated diagram kept for the record (out of every list, read-only).
+  const archive = async () => {
+    const ok = await confirmAsync({ title: 'Archive diagram', message: archiveMessage(item.title), confirmLabel: 'Archive' });
+    if (!ok) return;
+    try {
+      await archiveDiagram(item.id);
+      useToastStore.getState().addToast('info', `Archived ${item.title}.`);
+      onChanged();
+    } catch (err) {
+      showError(err);
+    }
+  };
+
   const menuItems: OptionsMenuItem[] = [
     { icon: Pencil, label: 'Rename', onClick: () => setRenameOpen(true) },
     { icon: FolderInput, label: 'Move to folder…', onClick: () => setMoveOpen(true) },
     { icon: Download, label: 'Download a copy', onClick: () => { void download(); } },
-    { icon: Trash2, label: 'Move to trash', variant: 'danger', separatorBefore: true, onClick: () => { void trash(); } },
+    { icon: Archive, label: 'Archive…', separatorBefore: true, onClick: () => { void archive(); } },
+    { icon: Trash2, label: 'Move to trash', variant: 'danger', onClick: () => { void trash(); } },
   ];
 
   const dialogs = (

@@ -46,6 +46,13 @@ describe('friendlyError', () => {
     expect(isLockError(new TypeError('Failed to fetch'))).toBe(false);
   });
 
+  it('maps an archived diagram refusal, and treats it like a lock so open tabs reload', () => {
+    expect(friendlyError(new ApiError(423, 'diagram is archived'))).toBe(
+      'This diagram is archived and read-only. Unarchive it to edit.',
+    );
+    expect(isLockError(new ApiError(400, 'diagram is archived'))).toBe(true);
+  });
+
   it('maps the review-started and not-a-coder messages', () => {
     expect(friendlyError(new ApiError(409, 'review has started'))).toBe(
       'Review has started for this diagram, so codes can no longer change.',

@@ -25,6 +25,8 @@ export interface RoundContext {
   lastFinalized: { roundId: number; roundName: string; finalizedAt: string; practice: boolean } | null;
   /** The diagram's current version, so one light poll detects unlock-to-fix edits. */
   currentVersionId: number;
+  /** Archived: read-only until unarchived (absent from an older server). */
+  archived?: boolean;
 }
 export interface LayerCode {
   moveId: string; supportType: SupportType; category: string | null; subtype: string | null; note: string; flagged: boolean;

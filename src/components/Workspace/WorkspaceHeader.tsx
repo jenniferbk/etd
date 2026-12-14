@@ -24,6 +24,7 @@ const NAV_TABS: { tab: WorkspaceTab; label: string }[] = [
   { tab: 'mycoding', label: 'My coding' },
   { tab: 'rounds', label: 'Rounds' },
   { tab: 'people', label: 'People' },
+  { tab: 'archive', label: 'Archive' },
   { tab: 'trash', label: 'Trash' },
 ];
 

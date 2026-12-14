@@ -173,6 +173,16 @@ seed file, so do not re-run it after the team has renamed seeded kinds. It
 and merged or retired status is left as it is. Take a backup (Section 7)
 before running it against the production database.
 
+### Archive
+
+`diagrams.archived_at` and `archived_by` (added to an existing database on
+start) mark a diagram archived: `POST /api/diagrams/:id/archive` and
+`DELETE /api/diagrams/:id/archive` (any group member), listed by `GET
+/api/groups/:id/archive`. Archived diagrams are left out of the diagram list,
+`/data`, folder counts, round candidates and `/element-styles`; content writes
+are refused with `{ "error": "diagram is archived", "diagramId", "title" }`
+(423, or 400 on `/live/ops`), and the round context reports `archived: true`.
+
 ### Coding rounds
 
 Coding rounds (multi-coder coding, consensus review, finalize) need no setup.

@@ -87,3 +87,14 @@ describe('permissionsFor', () => {
     expect(permissionsFor('review', ctx({ state: 'review', locked: false, unlockedBy: 'Ana' }))).toEqual(UNLOCKED);
   });
 });
+
+describe('archived diagrams', () => {
+  const NONE = { content: false, layout: false, codes: false, notes: false, status: false };
+  it('an archived diagram allows no changes', () => {
+    expect(permissionsFor('master', { ...ctx(null), archived: true })).toEqual(NONE);
+  });
+  it('a context without archived (an older server) keeps today\'s permissions', () => {
+    expect(permissionsFor('master', ctx(null))).toEqual(ALL);
+    expect(permissionsFor('master', { ...ctx(null), archived: false })).toEqual(ALL);
+  });
+});
