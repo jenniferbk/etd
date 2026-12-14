@@ -226,6 +226,11 @@ function migrate(db: Db): void {
   // (soft: kept with its log, hidden everywhere).
   if (!roundCols.has('deleted_at')) db.exec('ALTER TABLE coding_rounds ADD COLUMN deleted_at TEXT');
   if (!roundCols.has('deleted_by')) db.exec('ALTER TABLE coding_rounds ADD COLUMN deleted_by INTEGER');
+  // A permanently erased diagram's round records are marked removed, so a new
+  // diagram that reuses its id (SQLite reuses the highest id) never inherits
+  // them. Erase does this since 2026-12-14; this catches earlier erases.
+  db.exec(`UPDATE round_diagrams SET removed_at = datetime('now')
+           WHERE removed_at IS NULL AND diagram_id NOT IN (SELECT id FROM diagrams)`);
   if (!versionCols.has('auto')) db.exec('ALTER TABLE diagram_versions ADD COLUMN auto INTEGER NOT NULL DEFAULT 0');
   if (!versionCols.has('saved_at')) db.exec('ALTER TABLE diagram_versions ADD COLUMN saved_at TEXT');
   // Codebook categories: kinds reference a category row by id. The legacy

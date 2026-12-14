@@ -71,6 +71,19 @@ describe('openDb', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it('on start, marks round records of diagrams that no longer exist as removed', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'etd-db-'));
+    const path = join(dir, 'old.db');
+    const first = openDb(path);
+    first.prepare('INSERT INTO round_diagrams (round_id, diagram_id, finalized_at) VALUES (1, 999, datetime(\'now\'))').run();
+    first.close();
+    const db = openDb(path);
+    const row = db.prepare('SELECT removed_at FROM round_diagrams WHERE diagram_id = 999').get() as { removed_at: string | null };
+    expect(row.removed_at).not.toBeNull();
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   it('adds diagrams.archived_at and archived_by to an old database', () => {
     const dir = mkdtempSync(join(tmpdir(), 'etd-db-'));
     const path = join(dir, 'old.db');

@@ -12,7 +12,10 @@ export type Permissions = { content: boolean; layout: boolean; codes: boolean; n
 export function modeFor(ctx: RoundContext | null, viewMaster: boolean, viewReviewRoundId: number | null): DiagramMode {
   const current = ctx?.current ?? null;
   if (current?.state === 'coding' && current.isCoder && !viewMaster) return 'coding';
-  if (current?.state === 'review' || viewReviewRoundId !== null) return 'review';
+  // A viewed review whose round is now back in coding (Back to coding after a
+  // reopen) is no longer a review: its codes are hidden again.
+  const viewing = viewReviewRoundId !== null && !(current?.roundId === viewReviewRoundId && current.state === 'coding');
+  if (current?.state === 'review' || viewing) return 'review';
   return 'master';
 }
 

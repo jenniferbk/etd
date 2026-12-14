@@ -49,8 +49,9 @@ export function RoundBanner() {
 
   const current = context?.current ?? null;
   if (diagramId === null) return null;
-  // Archived: read-only until unarchived (never in an open round).
-  if (context?.archived) return <ArchivedBar diagramId={diagramId} title={title} />;
+  // Archived: read-only until unarchived (never in an open round). An old
+  // round's review of it keeps its own banner (summary, Prev / Next, export).
+  if (context?.archived && mode !== 'review') return <ArchivedBar diagramId={diagramId} title={title} />;
   if (mode === 'coding') {
     return current ? <CodingBar current={current} diagramId={diagramId} title={title} /> : null;
   }

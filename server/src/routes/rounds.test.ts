@@ -162,6 +162,22 @@ describe('coding rounds', () => {
     expect((await request(app).delete(`/api/rounds/${rid}`).set(auth(adminToken))).status).toBe(204);
   });
 
+  it('an erased diagram\'s round records never attach to a new diagram that reuses its id', async () => {
+    const { app, db, adminToken, adminId, mk, createRound, g2 } = await setup();
+    const d1 = await mk('Erased');
+    const rid = (await createRound({ name: 'Group A round', diagramIds: [d1], coderIds: [adminId] })).body.id;
+    db.prepare(`UPDATE round_diagrams SET finalized_at = datetime('now') WHERE round_id = ?`).run(rid);
+    expect((await request(app).delete(`/api/diagrams/${d1}`).set(auth(adminToken))).status).toBe(204);
+    expect((await request(app).delete(`/api/diagrams/${d1}/permanent`).set(auth(adminToken))).status).toBe(204);
+    // SQLite reuses the highest id once that row is gone, even in another group.
+    const reused = (await request(app).post('/api/diagrams').set(auth(adminToken))
+      .send({ groupId: g2, title: 'New in group B', snapshot: snap('vetted') })).body.id as number;
+    expect(reused).toBe(d1);
+    const ctx = (await request(app).get(`/api/diagrams/${reused}/round`).set(auth(adminToken))).body;
+    expect(ctx.lastFinalized).toBeNull();
+    expect(ctx.current).toBeNull();
+  });
+
   it('lists rounds newest first and counts only coded current moves', async () => {
     const { app, adminToken, adminId, db, mk, createRound } = await setup();
     const d1 = await mk('One');

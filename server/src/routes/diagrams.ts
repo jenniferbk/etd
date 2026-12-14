@@ -791,6 +791,9 @@ export function diagramRoutes(db: Db, live: LiveRooms): Router {
       db.prepare('DELETE FROM comments WHERE diagram_id = ?').run(row.id);
       db.prepare('DELETE FROM diagram_versions WHERE diagram_id = ?').run(row.id);
       db.prepare('DELETE FROM diagrams WHERE id = ?').run(row.id);
+      // Its round records stay (codes are kept) but leave every round view,
+      // so a new diagram that reuses this id never inherits them.
+      db.prepare(`UPDATE round_diagrams SET removed_at = datetime('now') WHERE diagram_id = ? AND removed_at IS NULL`).run(row.id);
     })();
     res.status(204).end();
   });

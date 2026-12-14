@@ -35,6 +35,14 @@ describe('modeFor', () => {
     expect(modeFor(ctx({ state: 'coding', isCoder: true }), true, null)).toBe('master');
   });
 
+  it('viewing a review whose round is back in coding (Back to coding) → not review', () => {
+    // A non-coder looked at the finalized review; it was reopened, then sent back to coding.
+    expect(modeFor(ctx({ roundId: 3, state: 'coding', isCoder: false }), false, 3)).toBe('master');
+    expect(modeFor(ctx({ roundId: 3, state: 'coding', isCoder: true }), true, 3)).toBe('master');
+    // A different round's finalized review stays viewable.
+    expect(modeFor(ctx({ roundId: 4, state: 'coding', isCoder: false }), false, 3)).toBe('review');
+  });
+
   it('a non-coder while the diagram is being coded → master', () => {
     expect(modeFor(ctx({ state: 'coding', isCoder: false }), false, null)).toBe('master');
   });
