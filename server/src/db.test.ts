@@ -71,6 +71,23 @@ describe('openDb', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it('adds coding_rounds.deleted_at and deleted_by to an old database', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'etd-db-'));
+    const path = join(dir, 'old.db');
+    const old = new Database(path);
+    old.exec(`CREATE TABLE coding_rounds (
+      id INTEGER PRIMARY KEY, group_id INTEGER NOT NULL, name TEXT NOT NULL, created_by INTEGER NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')), practice INTEGER NOT NULL DEFAULT 0);
+      INSERT INTO coding_rounds (group_id, name, created_by) VALUES (1, 'Old round', 1);`);
+    old.close();
+    const db = openDb(path);
+    expect(db.prepare('SELECT name, deleted_at, deleted_by FROM coding_rounds').get())
+      .toEqual({ name: 'Old round', deleted_at: null, deleted_by: null });
+    db.close();
+    openDb(path).close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   it('migrate gives existing kinds category rows', () => {
     const dir = mkdtempSync(join(tmpdir(), 'etd-db-'));
     const path = join(dir, 'old-codebook.db');

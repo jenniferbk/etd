@@ -116,7 +116,8 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
       return null;
     }
     const round = db.prepare('SELECT * FROM coding_rounds WHERE id = ?').get(roundId) as RoundRow | undefined;
-    if (!round) {
+    // A deleted round is gone for every route.
+    if (!round || round.deleted_at !== null) {
       res.status(404).json({ error: 'round not found' });
       return null;
     }
@@ -225,7 +226,7 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
     const groupId = groupForMember(req, res);
     if (groupId === null) return;
     const rounds = db
-      .prepare('SELECT * FROM coding_rounds WHERE group_id = ? ORDER BY created_at DESC, id DESC')
+      .prepare('SELECT * FROM coding_rounds WHERE group_id = ? AND deleted_at IS NULL ORDER BY created_at DESC, id DESC')
       .all(groupId) as RoundRow[];
     res.json(rounds.map(summaryOf));
   });
@@ -289,6 +290,23 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
     const ok = mutate(res, () => {
       db.prepare('UPDATE coding_rounds SET name = ? WHERE id = ?').run(parsed.data.name, round.id);
       writeRoundLog(db, round.id, null, req.user!.id, 'rename', { from: round.name, to: parsed.data.name });
+    });
+    if (ok) res.status(204).end();
+  });
+
+  // Delete round: only once no diagram is left in it (every one removed, or
+  // none ever added). Soft delete; codes and the log stay on the server.
+  router.delete('/rounds/:rid', (req, res) => {
+    const round = roundForMember(req, res);
+    if (!round) return;
+    const ok = mutate(res, () => {
+      const now = db.prepare('SELECT deleted_at FROM coding_rounds WHERE id = ?').get(round.id) as { deleted_at: string | null };
+      if (now.deleted_at !== null) throw new RoundError(404, { error: 'round not found' });
+      const left = db.prepare('SELECT COUNT(*) AS n FROM round_diagrams WHERE round_id = ? AND removed_at IS NULL')
+        .get(round.id) as { n: number };
+      if (left.n > 0) throw new RoundError(409, { error: 'round still has diagrams' });
+      db.prepare(`UPDATE coding_rounds SET deleted_at = datetime('now'), deleted_by = ? WHERE id = ?`).run(req.user!.id, round.id);
+      writeRoundLog(db, round.id, null, req.user!.id, 'delete', { name: round.name });
     });
     if (ok) res.status(204).end();
   });

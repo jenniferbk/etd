@@ -105,6 +105,50 @@ describe('coding rounds', () => {
     expect(JSON.parse(log.d).practice).toBe(true);
   });
 
+  it('deletes a round with no diagrams left; it leaves the list and 404s; logged', async () => {
+    const { app, db, adminToken, adminId, m1, mk, createRound } = await setup();
+    const d1 = await mk('One');
+    const rid = (await createRound({ name: 'test round hi guys', diagramIds: [d1], coderIds: [m1.id] })).body.id;
+    const keep = (await createRound({ name: 'Keep', diagramIds: [await mk('Two')], coderIds: [adminId] })).body.id;
+    expect((await request(app).delete(`/api/rounds/${rid}/diagrams/${d1}`).set(auth(adminToken))).status).toBe(204);
+    expect((await request(app).delete(`/api/rounds/${rid}/coders/${m1.id}`).set(auth(adminToken))).status).toBe(204);
+
+    const del = await request(app).delete(`/api/rounds/${rid}`).set(auth(m1.token));
+    expect(del.status).toBe(204);
+    const list = (await request(app).get('/api/groups/1/rounds').set(auth(adminToken))).body;
+    expect(list.map((r: any) => r.id)).toEqual([keep]);
+    for (const r of [
+      await request(app).patch(`/api/rounds/${rid}`).set(auth(adminToken)).send({ name: 'x' }),
+      await request(app).get(`/api/rounds/${rid}/export`).set(auth(adminToken)),
+      await request(app).post(`/api/rounds/${rid}/diagrams`).set(auth(adminToken)).send({ diagramId: d1 }),
+      await request(app).delete(`/api/rounds/${rid}`).set(auth(adminToken)),
+    ]) {
+      expect(r.status).toBe(404);
+      expect(r.body).toEqual({ error: 'round not found' });
+    }
+    const log = db.prepare("SELECT user_id AS u FROM round_log WHERE round_id = ? AND action = 'delete'").all(rid);
+    expect(log).toEqual([{ u: m1.id }]);
+    // Its diagram can join a new round.
+    expect((await createRound({ name: 'Again', diagramIds: [d1], coderIds: [adminId] })).status).toBe(200);
+  });
+
+  it('refuses to delete a round that still has a diagram in coding, review, or finalized (409)', async () => {
+    const { app, db, adminToken, adminId, mk, createRound } = await setup();
+    const d1 = await mk('One');
+    const rid = (await createRound({ name: 'R', diagramIds: [d1], coderIds: [adminId] })).body.id;
+    const refused = async () => {
+      const r = await request(app).delete(`/api/rounds/${rid}`).set(auth(adminToken));
+      expect(r.status).toBe(409);
+      expect(r.body).toEqual({ error: 'round still has diagrams' });
+    };
+    await refused();
+    db.prepare(`UPDATE round_diagrams SET review_started_at = datetime('now') WHERE round_id = ?`).run(rid);
+    await refused();
+    db.prepare(`UPDATE round_diagrams SET finalized_at = datetime('now') WHERE round_id = ?`).run(rid);
+    await refused();
+    expect((await request(app).get('/api/groups/1/rounds').set(auth(adminToken))).body).toHaveLength(1);
+  });
+
   it('lists rounds newest first and counts only coded current moves', async () => {
     const { app, adminToken, adminId, db, mk, createRound } = await setup();
     const d1 = await mk('One');

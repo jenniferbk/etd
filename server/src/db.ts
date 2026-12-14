@@ -110,7 +110,9 @@ CREATE TABLE IF NOT EXISTS coding_rounds (
   name TEXT NOT NULL,
   created_by INTEGER NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  practice INTEGER NOT NULL DEFAULT 0
+  practice INTEGER NOT NULL DEFAULT 0,
+  deleted_at TEXT,
+  deleted_by INTEGER
 );
 CREATE TABLE IF NOT EXISTS round_diagrams (
   round_id INTEGER NOT NULL,
@@ -216,6 +218,10 @@ function migrate(db: Db): void {
   if (!roundCols.has('practice')) {
     db.exec('ALTER TABLE coding_rounds ADD COLUMN practice INTEGER NOT NULL DEFAULT 0');
   }
+  // Delete round (2026-12-14): a round with no diagrams left can be deleted
+  // (soft: kept with its log, hidden everywhere).
+  if (!roundCols.has('deleted_at')) db.exec('ALTER TABLE coding_rounds ADD COLUMN deleted_at TEXT');
+  if (!roundCols.has('deleted_by')) db.exec('ALTER TABLE coding_rounds ADD COLUMN deleted_by INTEGER');
   if (!versionCols.has('auto')) db.exec('ALTER TABLE diagram_versions ADD COLUMN auto INTEGER NOT NULL DEFAULT 0');
   if (!versionCols.has('saved_at')) db.exec('ALTER TABLE diagram_versions ADD COLUMN saved_at TEXT');
   // Codebook categories: kinds reference a category row by id. The legacy

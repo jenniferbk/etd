@@ -9,7 +9,7 @@ export type DiagramRoundState = 'coding' | 'review' | 'finalized' | 'removed';
 export type RoundAction =
   | 'create' | 'rename' | 'addDiagram' | 'removeDiagram' | 'addCoder' | 'removeCoder'
   | 'unlock' | 'relock' | 'submit' | 'unsubmit' | 'startReview' | 'backToCoding' | 'consensus' | 'finalize'
-  | 'reopen';
+  | 'reopen' | 'delete';
 
 export interface RoundRow {
   id: number;
@@ -19,6 +19,9 @@ export interface RoundRow {
   created_at: string;
   /** 1 = practice round: coders see each other's codes while coding. */
   practice: number;
+  /** Set when the round was deleted (only allowed with no diagrams left). */
+  deleted_at: string | null;
+  deleted_by: number | null;
 }
 
 export interface RoundDiagramRow {
