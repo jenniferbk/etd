@@ -38,8 +38,8 @@ import { SelectionRect } from './SelectionRect';
 import { useMarqueeSelection } from '../../hooks/useMarqueeSelection';
 import { InlineEditor } from './InlineEditor';
 import { ClusterHalo } from './shapes/ClusterHalo';
+import { computeHalos } from './halos';
 import { computeCluster } from '../../utils/clusters';
-import type { Cluster } from '../../utils/clusters';
 import { countNotesByAnchor } from '../../utils/noteAnchors';
 import {
   containerDragIds, dropLinkCandidates, isContainerElement, splitForRender,
@@ -983,64 +983,11 @@ export function Canvas({ connectMode: connectModeProp, onConnectionStart, connec
 
   // Cluster halos. Map keyed by argument id so each argument's halo renders at
   // most once. Drag mode wins on tie with select mode.
-  const halosToRender = (() => {
-    const map = new Map<string, { cluster: Cluster; mode: 'drag' | 'select' }>();
-
-    // 1. Selection halos.
-    for (const selId of selectedIds) {
-      const sel = elements.find((e) => e.id === selId);
-      if (!sel) continue;
-      if (isArgumentElement(sel)) {
-        const c = computeCluster(elements, sel.id);
-        if (c) map.set(sel.id, { cluster: c, mode: 'select' });
-      } else if (isSupportElement(sel)) {
-        if (sel.associatedWith) {
-          const c = computeCluster(elements, sel.associatedWith);
-          if (c && !map.has(sel.associatedWith)) {
-            map.set(sel.associatedWith, { cluster: c, mode: 'select' });
-          }
-        }
-        for (const el of elements) {
-          if (!isArgumentElement(el)) continue;
-          if (map.has(el.id)) continue;
-          const c = computeCluster(elements, el.id);
-          if (!c) continue;
-          if (c.supports.some((s) => s.id === sel.id)) {
-            map.set(el.id, { cluster: c, mode: 'select' });
-          }
-        }
-      }
-    }
-
-    // 2. Sticky-link halo: linked support being dragged.
-    if (draggingSupportId) {
-      const dragSup = elements.find((e) => e.id === draggingSupportId);
-      if (dragSup && isSupportElement(dragSup) && dragSup.associatedWith) {
-        const c = computeCluster(elements, dragSup.associatedWith);
-        if (c && !map.has(dragSup.associatedWith)) {
-          map.set(dragSup.associatedWith, { cluster: c, mode: 'select' });
-        }
-      }
-    }
-
-    // 3. Drag halos: unlinked support being dragged → preview every argument
-    //    whose cluster the support's current position would join (single BFS).
-    if (draggingSupportId && draggingSupportPos && !layoutOnly) {
-      const dragSup = elements.find((e) => e.id === draggingSupportId);
-      if (dragSup && isSupportElement(dragSup) && !dragSup.associatedWith) {
-        // Same candidates as handleSupportDragEnd, so the preview never
-        // promises a link to a container the drop would not make.
-        const dragArgIds = dropLinkCandidates(elements, draggingSupportId, draggingSupportPos);
-        for (const argId of dragArgIds) {
-          // Drag mode wins over select mode on tie.
-          const c = computeCluster(elements, argId);
-          if (c) map.set(argId, { cluster: c, mode: 'drag' });
-        }
-      }
-    }
-
-    return map;
-  })();
+  // Memoised: the canvas re-renders on every teammate edit and cursor move.
+  const halosToRender = useMemo(
+    () => computeHalos(elements, selectedIds, draggingSupportId, draggingSupportPos, layoutOnly),
+    [elements, selectedIds, draggingSupportId, draggingSupportPos, layoutOnly],
+  );
 
   // Determine if we're connecting from an element that may attach to an arrow
   // (warrant / backing / rebuttal / implicit) rather than only to an element.

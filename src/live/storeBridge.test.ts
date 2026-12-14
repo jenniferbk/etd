@@ -53,6 +53,17 @@ describe('applyDocToStore', () => {
     expect(els.find((e) => e.id === 'C')!.containerId).toBe('B');
   });
 
+  it("a teammate's edit keeps the same selection array when nothing selected was removed", () => {
+    // A new array looked like a selection change and sent a presence update
+    // to every teammate for every remote edit.
+    const selected = ['a'];
+    useDiagramStore.setState({ elements: [el('a', 'x'), el('b', 'y')], connections: [], notes: [], selectedIds: selected });
+    applyDocToStore({ ...docFromStore(), elements: [el('a', 'x'), el('b', 'remote')] as never });
+    expect(useDiagramStore.getState().selectedIds).toBe(selected);
+    applyDocToStore({ ...docFromStore(), elements: [el('b', 'remote')] as never });
+    expect(useDiagramStore.getState().selectedIds).toEqual([]);
+  });
+
   it('flags its store write as remote, and only while it runs', () => {
     useDiagramStore.setState({ elements: [el('a', 'x')], connections: [], notes: [], selectedIds: [] });
     const seen: boolean[] = [];

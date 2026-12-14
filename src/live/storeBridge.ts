@@ -77,6 +77,9 @@ export function applyDocToStore(next: LiveDoc): void {
       const elements = normalizeContainers(next.elements as unknown as DiagramElement[]);
       const ids = new Set(elements.map((e) => e.id));
       const connIds = new Set((next.connections as unknown as Connection[]).map((c) => c.id));
+      // Same array when nothing selected was removed: a new one reads as a
+      // selection change and sends teammates a presence update per remote edit.
+      const kept = s.selectedIds.filter((id) => ids.has(id) || connIds.has(id));
       return {
         diagramName: typeof next.name === 'string' ? next.name : s.diagramName,
         elements,
@@ -85,7 +88,7 @@ export function applyDocToStore(next: LiveDoc): void {
         styleConfig: (next.styleConfig as StyleConfig | undefined) ?? s.styleConfig,
         transcript: (next.transcript ?? null) as Transcript | null,
         episode: (next.episode ?? {}) as EpisodeFields,
-        selectedIds: s.selectedIds.filter((id) => ids.has(id) || connIds.has(id)),
+        selectedIds: kept.length === s.selectedIds.length ? s.selectedIds : kept,
       };
     });
   } finally {
