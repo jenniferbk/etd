@@ -1,4 +1,5 @@
-// Thumbnails: a tab captures one only after its own edits. A capture redraws
+// Thumbnails: a tab captures one after its own edits or on opening, never
+// for a teammate's edit. A capture redraws
 // the whole stage several times, and with three people editing, every tab
 // capturing for every teammate's edit froze the page.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -84,6 +85,8 @@ describe('LiveSession — thumbnails', () => {
 
   it("a teammate's edit doesn't make this tab capture a thumbnail", async () => {
     session = await joined();
+    // Opening marks it once (a stale thumbnail refreshes); start from clean.
+    (session as unknown as { thumbDirty: boolean }).thumbDirty = false;
     push!('ops', { seq: 1, clientId: 'teammate-0001', batchId: 't:1',
       ops: [{ t: 'patch', c: 'elements', id: 'm1', fields: { content: 'Teammate edit' } }] });
     await vi.waitFor(() => expect(useDiagramStore.getState().elements[0].content).toBe('Teammate edit'));

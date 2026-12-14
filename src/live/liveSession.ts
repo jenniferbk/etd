@@ -112,10 +112,10 @@ export class LiveSession {
           s.episode === prev.episode
         ) return;
         this.local = docFromState(s);
-        // Only this tab's own edits (not teammates' ops, not the load on
-        // joining): the editing tab updates the thumbnail, so every other tab
-        // doesn't redraw the whole stage for each teammate edit.
-        if (!isApplyingRemoteDoc() && !this.ownLoad) this.thumbDirty = true;
+        // Not for teammates' ops: the editing tab updates the thumbnail, so
+        // every other tab doesn't redraw the whole stage for each teammate
+        // edit. (Opening still counts, once, so a stale thumbnail refreshes.)
+        if (!isApplyingRemoteDoc()) this.thumbDirty = true;
         this.scheduleSend();
         this.updateStatus();
       }),
