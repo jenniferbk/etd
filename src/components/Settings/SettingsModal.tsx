@@ -7,6 +7,14 @@ import { TypeStyleEditor } from './TypeStyleEditor';
 import { SubtypeListEditor } from './SubtypeListEditor';
 import { createCurrentDefaults } from '../../utils/styleConfigDefaults';
 import { Modal } from '../ui/Modal';
+import { useAuthStore } from '../../api/authStore';
+import { applyElementStylesToGroup, groupDiagramCount } from '../../api/elementStyles';
+import { friendlyError } from '../../api/friendlyError';
+import { useCloudStore } from '../../store/cloudStore';
+import { confirmAsync } from '../../store/confirmStore';
+import { useDiagramMode } from '../../store/roundStore';
+import { useToastStore } from '../../store/toastStore';
+import { appliedMessage, applyAllMessage } from './applyAllLabels';
 
 export type SettingsSelection =
   | { kind: 'argument'; type: 'data' | 'claim' | 'warrant' | 'backing' | 'qualifier' | 'rebuttal' }
@@ -38,6 +46,41 @@ function SettingsModalInner({ onClose }: { onClose: () => void }) {
     onClose();
   };
 
+  // A library diagram (not a coding copy): these type styles can go to every
+  // diagram in its group.
+  const diagramId = useCloudStore((s) => s.diagramId);
+  const groupId = useCloudStore((s) => s.groupId);
+  const group = useAuthStore((s) => s.groups.find((g) => g.id === groupId) ?? null);
+  const signedIn = useAuthStore((s) => s.user !== null);
+  const mode = useDiagramMode();
+  const canApplyAll = signedIn && diagramId !== null && groupId !== null && group !== null && mode !== 'coding';
+  const [applyingAll, setApplyingAll] = useState(false);
+
+  const handleApplyAll = async () => {
+    if (!canApplyAll || groupId === null || group === null) return;
+    setApplyingAll(true);
+    try {
+      const count = await groupDiagramCount(groupId);
+      const ok = await confirmAsync({
+        title: 'Apply to every diagram',
+        message: applyAllMessage(count, group.name),
+        confirmLabel: 'Apply to all',
+      });
+      if (!ok) return;
+      replaceStyleConfig(workingConfig);
+      const result = await applyElementStylesToGroup(groupId, {
+        argumentTypes: workingConfig.argumentTypes,
+        supportTypes: workingConfig.supportTypes,
+      });
+      useToastStore.getState().addToast('info', appliedMessage(result));
+      onClose();
+    } catch (err) {
+      useToastStore.getState().addToast('error', friendlyError(err));
+    } finally {
+      setApplyingAll(false);
+    }
+  };
+
   const handleResetAllTypeStyles = () => {
     const ok = window.confirm(
       'Reset all argument and responsive move type styles to defaults? This does NOT affect your custom kinds.'
@@ -67,6 +110,20 @@ function SettingsModalInner({ onClose }: { onClose: () => void }) {
           >
             Reset all type styles
           </button>
+          {canApplyAll && (
+            <button
+              onClick={() => void handleApplyAll()}
+              disabled={applyingAll}
+              className="px-4 py-2 text-sm rounded-lg disabled:opacity-50"
+              style={{
+                backgroundColor: theme.button.secondary.bg,
+                color: theme.button.secondary.text,
+                border: `1px solid ${theme.button.secondary.border}`,
+              }}
+            >
+              {applyingAll ? 'Applying…' : 'Apply to every diagram in the group…'}
+            </button>
+          )}
           <button
             onClick={onClose}
             className="px-4 py-2 text-sm rounded-lg"
