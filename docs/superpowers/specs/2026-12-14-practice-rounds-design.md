@@ -53,7 +53,7 @@ In a normal round each coder codes alone and sees nobody else's codes until Star
 
 ### Export
 
-The round export marks practice rounds: the file name gets " (practice)" and the sheet gets a first line reading "Practice round: coders saw each other's codes while coding." Codes, consensus, and agreement columns are unchanged.
+The round export marks practice rounds: the file name gets " (practice)" before the date, and the sheet gets a last column "Round type" reading "Practice" on every row (header stays on row 1, so the frozen header and filter keep working). A normal round's export is unchanged. Codes, consensus, and agreement columns are unchanged. (Builder's call, 2026-12-14: a column rather than a note line above the header.)
 
 ### Docs
 
