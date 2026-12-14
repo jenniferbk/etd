@@ -46,7 +46,7 @@ interface ReviewState {
   consensus: ConsensusRow[];
 }
 interface RoundExport {
-  round: { id: number; name: string };
+  round: { id: number; name: string; practice: boolean };
   diagrams: {
     diagramId: number; title: string; snapshot: LiveDoc; review: ReviewState;
     orphanCodes: (LayerCode & { userId: number })[];
@@ -1036,7 +1036,7 @@ export function roundRoutes(db: Db, live: LiveRooms): Router {
          WHERE rd.round_id = ? ORDER BY d.title COLLATE NOCASE, rd.diagram_id`,
       )
       .all(round.id) as (RoundDiagramRow & { title: string })[];
-    const out: RoundExport = { round: { id: round.id, name: round.name }, diagrams: [] };
+    const out: RoundExport = { round: { id: round.id, name: round.name, practice: round.practice !== 0 }, diagrams: [] };
     for (const rd of rows) {
       const state = diagramState(rd);
       if (state !== 'review' && state !== 'finalized') continue;

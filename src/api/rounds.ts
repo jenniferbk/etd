@@ -44,7 +44,7 @@ export interface ReviewState {
   consensus: ConsensusRow[];
 }
 export interface RoundExport {
-  round: { id: number; name: string };
+  round: { id: number; name: string; practice: boolean };
   diagrams: {
     diagramId: number; title: string; snapshot: LiveDoc; review: ReviewState;
     /** Codes on moves no longer in the diagram. */

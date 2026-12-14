@@ -189,7 +189,11 @@ because older browser tabs drop a refused batch only on a 400 and would
 otherwise resend it forever. `DELETE /api/rounds/:rid/diagrams/:did/review`
 (Back to coding) returns a diagram from review to coding: it clears that
 diagram's submissions and consensus picks, copying them into its
-`backToCoding` round log entry first. Coders' codes, private notes, flags, consensus
+`backToCoding` round log entry first. A round created with `practice: true`
+(`coding_rounds.practice`, added to an existing database on start) is a
+practice round: `GET /api/rounds/:rid/diagrams/:did/codes` gives any group
+member every coder's codes while coding (403 for a normal round), and its
+finalize version is labeled "Practice consensus: <name>". Coders' codes, private notes, flags, consensus
 picks, and the round log are never deleted, so back them up with the rest of
 the database (Section 7).
 

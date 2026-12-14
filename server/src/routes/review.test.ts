@@ -370,7 +370,7 @@ describe('review', () => {
     expect((await exportRound(outsider.token)).status).toBe(403);
     const r = await exportRound(other.token);
     expect(r.status).toBe(200);
-    expect(r.body.round).toEqual({ id: rid, name: 'Week 1' });
+    expect(r.body.round).toEqual({ id: rid, name: 'Week 1', practice: false });
     expect(r.body.diagrams.map((d: any) => d.diagramId)).toEqual([d1]);
     const [x] = r.body.diagrams;
     expect(x.title).toBe('One');
@@ -395,7 +395,7 @@ describe('review', () => {
     expect((await request(app).delete(`/api/diagrams/${d1}/permanent`).set(a)).status).toBe(204);
     const r = await exportRound();
     expect(r.status).toBe(200);
-    expect(r.body).toEqual({ round: { id: rid, name: 'Week 1' }, diagrams: [] });
+    expect(r.body).toEqual({ round: { id: rid, name: 'Week 1', practice: false }, diagrams: [] });
   });
 
   it('a removed diagram\'s review, consensus, and finalize are refused', async () => {

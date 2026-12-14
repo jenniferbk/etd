@@ -67,7 +67,7 @@ function exportData(): RoundExport {
   ]);
   const ep2 = doc('Episode 2', [claim('c9', 'Odd times odd'), move('p1', 'Say more', 'c9', 'T1', '0:30')]);
   return {
-    round: { id: 5, name: 'Week of Dec 7' },
+    round: { id: 5, name: 'Week of Dec 7', practice: false },
     diagrams: [
       {
         diagramId: 11, title: 'Episode 1', snapshot: ep1,
@@ -116,6 +116,21 @@ function sheetRows(ws: Worksheet): Record<string, string>[] {
 const sheetOf = (wb: Workbook) => wb.getWorksheet(ROUND_SHEET)!;
 
 describe('buildRoundWorkbook', () => {
+  it('a practice round gets a last "Round type" column reading Practice on every row', async () => {
+    const data = exportData();
+    data.round.practice = true;
+    const ws = sheetOf(await buildRoundWorkbook(data, CB));
+    const header = (ws.getRow(1).values as unknown[]).slice(1);
+    expect(header[header.length - 1]).toBe('Round type');
+    expect(ws.autoFilter).toBe('A1:V6');
+    for (let r = 2; r <= ws.rowCount; r++) expect(ws.getCell(r, header.length).value).toBe('Practice');
+  });
+
+  it('a normal round has no "Round type" column', async () => {
+    const ws = sheetOf(await buildRoundWorkbook(exportData(), CB));
+    expect((ws.getRow(1).values as unknown[]).slice(1)).not.toContain('Round type');
+  });
+
   it('has one Round sheet and nothing to import (no _etd sheet)', async () => {
     const wb = await buildRoundWorkbook(exportData(), CB);
     expect(wb.worksheets.map((w) => w.name)).toEqual([ROUND_SHEET]);
@@ -243,6 +258,10 @@ describe('buildRoundWorkbook', () => {
 });
 
 describe('roundExportFileName', () => {
+  it('marks a practice round', () => {
+    expect(roundExportFileName('Week 1', new Date(2026, 11, 14), true)).toBe('ETD round – Week 1 (practice) – 2026-12-14.xlsx');
+  });
+
   it('names the round and the local date', () => {
     expect(roundExportFileName('Week of Dec 7', new Date(2026, 11, 8, 23, 30))).toBe('ETD round – Week of Dec 7 – 2026-12-08.xlsx');
   });

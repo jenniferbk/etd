@@ -21,10 +21,10 @@ export const MOVE_DELETED = '(move deleted)';
 const REMOVED_SUFFIX = ' (removed from round)';
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
-export function roundExportFileName(roundName: string, date: Date): string {
+export function roundExportFileName(roundName: string, date: Date, practice = false): string {
   const p = (n: number) => String(n).padStart(2, '0');
   const ymd = `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}`;
-  return `ETD round – ${roundName} – ${ymd}.xlsx`;
+  return `ETD round – ${roundName}${practice ? ' (practice)' : ''} – ${ymd}.xlsx`;
 }
 
 type CoderCode = LayerCode & { userId: number };
@@ -165,6 +165,12 @@ export async function buildRoundWorkbook(data: RoundExport, cb: Codebook | null,
   }
   header.push('Consensus', 'Agreement', 'Discussion notes');
   widths.push(32, 22, 40);
+  // A practice round's codes weren't independent: every row says so.
+  const practice = data.round.practice;
+  if (practice) {
+    header.push('Round type');
+    widths.push(12);
+  }
 
   const ExcelJS = await loadExcelJS();
   const wb = new ExcelJS.Workbook();
@@ -180,7 +186,8 @@ export async function buildRoundWorkbook(data: RoundExport, cb: Codebook | null,
     ws.getColumn(j + 1).width = widths[j];
   });
 
-  const rows = diagrams.flatMap((d) => diagramRows(d, coders, cb, vocab));
+  const rows = diagrams.flatMap((d) => diagramRows(d, coders, cb, vocab))
+    .map((values) => (practice ? [...values, 'Practice'] : values));
   rows.forEach((values, i) => {
     const row = ws.getRow(i + 2);
     values.forEach((v, j) => {
@@ -217,7 +224,7 @@ export async function downloadRoundExport(roundId: number, groupId: number, only
     const buf = await wb.xlsx.writeBuffer();
     await saveFile({
       data: new Blob([buf], { type: XLSX_MIME }),
-      suggestedName: roundExportFileName(data.round.name, new Date()),
+      suggestedName: roundExportFileName(data.round.name, new Date(), data.round.practice),
       mimeType: XLSX_MIME,
       extension: '.xlsx',
       description: 'Excel workbook',
