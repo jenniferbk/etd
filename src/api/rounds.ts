@@ -110,6 +110,10 @@ export const unsubmitDiagram = (rid: number, did: number) =>
 export const startReview = (rid: number, did: number) =>
   api<void>(`${roundDiagram(rid, did)}/review`, { method: 'POST' });
 
+/** Back to coding: undoes Start review (codes kept; submissions and consensus picks cleared). */
+export const backToCoding = (rid: number, did: number) =>
+  api<void>(`${roundDiagram(rid, did)}/review`, { method: 'DELETE' });
+
 export const getReview = (rid: number, did: number) => api<ReviewState>(`${roundDiagram(rid, did)}/review`);
 
 export const putConsensus = (rid: number, did: number, moveId: string, code: ConsensusCode) => {

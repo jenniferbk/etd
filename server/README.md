@@ -186,7 +186,10 @@ restores, library import through `/data/apply`, trashing) with **423** and
 the body `{ "error": "diagram is locked for coding", "roundName", "diagramId",
 "title" }`. Live edits (`/live/ops`) get the same body with **400** instead,
 because older browser tabs drop a refused batch only on a 400 and would
-otherwise resend it forever. Coders' codes, private notes, flags, consensus
+otherwise resend it forever. `DELETE /api/rounds/:rid/diagrams/:did/review`
+(Back to coding) returns a diagram from review to coding: it clears that
+diagram's submissions and consensus picks, copying them into its
+`backToCoding` round log entry first. Coders' codes, private notes, flags, consensus
 picks, and the round log are never deleted, so back them up with the rest of
 the database (Section 7).
 

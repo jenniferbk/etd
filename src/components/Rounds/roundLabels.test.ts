@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { RoundDiagram, RoundSummary } from '../../api/rounds';
 import {
   badgeText, coderStatusLabel, everyoneSubmitted, finalizeMessage, membersNotInRound, reopenMessage, roundCountsLabel,
-  startReviewMessage, uncodedSubmitMessage, unsubmittedNames,
+  backToCodingMessage, startReviewMessage, uncodedSubmitMessage, unsubmittedNames,
 } from './roundLabels';
 
 const diagram = (over: Partial<RoundDiagram> = {}): RoundDiagram => ({
@@ -79,6 +79,15 @@ describe('startReviewMessage', () => {
   it('someone has not submitted', () => {
     expect(startReviewMessage('Episode 4', ['Ana', 'Ben'])).toBe(
       'Not everyone has submitted (Ana, Ben). Start review anyway? Their current codes will count and freeze.',
+    );
+  });
+});
+
+describe('backToCodingMessage', () => {
+  it('names the diagram and what is kept and cleared', () => {
+    expect(backToCodingMessage('Episode 4')).toBe(
+      "Send Episode 4 back to coding? Everyone's codes stay and can be changed again. "
+        + 'Submissions and consensus picks are cleared; discussion notes stay on the diagram.',
     );
   });
 });

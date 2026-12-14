@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight, Lock, LockOpen, PencilLine, Users } from 'lucide-react';
 import { friendlyError } from '../../api/friendlyError';
 import {
-  finalizeDiagram, getReview, listRounds, relockDiagram, startReview, submitDiagram, unlockDiagram, unsubmitDiagram,
+  backToCoding, finalizeDiagram, getReview, listRounds, relockDiagram, startReview, submitDiagram, unlockDiagram, unsubmitDiagram,
   type FinalCode, type RoundContext,
 } from '../../api/rounds';
 import { focusElement } from '../../data/focusElement';
@@ -21,7 +21,7 @@ import { useToastStore } from '../../store/toastStore';
 import { theme } from '../../utils/theme';
 import { openLibraryDiagram } from '../Workspace/openLibraryDiagram';
 import { disagreementOrder, stepDisagreement } from './reviewRows';
-import { finalizeMessage, startReviewMessage, uncodedSubmitMessage, unsubmittedNames } from './roundLabels';
+import { backToCodingMessage, finalizeMessage, startReviewMessage, uncodedSubmitMessage, unsubmittedNames } from './roundLabels';
 import { useCanvasReview } from './useCanvasReview';
 
 const buttonClass =
@@ -245,6 +245,30 @@ function ReviewBar({ roundName, open, diagramId, title, children }: {
     if (groupId !== null) await useRoundStore.getState().refreshMyCoding(groupId).catch(() => undefined);
   };
 
+  const handleBackToCoding = async () => {
+    if (!open) return;
+    const ok = await confirmAsync({
+      title: 'Back to coding',
+      message: backToCodingMessage(title),
+      confirmLabel: 'Back to coding',
+      variant: 'destructive',
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      await backToCoding(open.roundId, diagramId);
+    } catch (err) {
+      useToastStore.getState().addToast('error', friendlyError(err));
+    } finally {
+      setBusy(false);
+    }
+    // As after Finalize: the server pushes a 'round' event, and reloading
+    // here switches this tab out of the review even while it reconnects.
+    await useRoundStore.getState().loadContext(diagramId).catch(() => undefined);
+    const groupId = useCloudStore.getState().groupId;
+    if (groupId !== null) await useRoundStore.getState().refreshMyCoding(groupId).catch(() => undefined);
+  };
+
   const step = (dir: 1 | -1) => {
     const { selectedIds } = useDiagramStore.getState();
     const id = stepDisagreement(order, selectedIds.length === 1 ? selectedIds[0] : null, dir);
@@ -291,6 +315,11 @@ function ReviewBar({ roundName, open, diagramId, title, children }: {
         </button>
       )}
       {children}
+      {open && (
+        <button onClick={() => void handleBackToCoding()} disabled={busy} className={buttonClass} style={secondaryStyle}>
+          Back to coding
+        </button>
+      )}
       {open && (
         <button onClick={() => void handleFinalize()} disabled={busy} className={buttonClass} style={secondaryStyle}>
           Finalize

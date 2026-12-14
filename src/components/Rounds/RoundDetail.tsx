@@ -3,7 +3,7 @@ import { ChevronLeft } from 'lucide-react';
 import { api } from '../../api/client';
 import { friendlyError } from '../../api/friendlyError';
 import {
-  addRoundCoder, addRoundDiagram, relockDiagram, removeRoundCoder, removeRoundDiagram, renameRound,
+  addRoundCoder, addRoundDiagram, backToCoding, relockDiagram, removeRoundCoder, removeRoundDiagram, renameRound,
   reopenReview, roundCandidates, startReview, unlockDiagram,
   type RoundCandidate, type RoundCoder, type RoundDiagram, type RoundSummary,
 } from '../../api/rounds';
@@ -17,7 +17,7 @@ import { relativeTime } from '../../utils/relativeTime';
 import { openLibraryDiagram } from '../Workspace/openLibraryDiagram';
 import { NameModal } from '../Workspace/NameModal';
 import {
-  STATE_LABELS, coderStatusLabel, everyoneSubmitted, membersNotInRound, reopenMessage, startReviewMessage,
+  STATE_LABELS, backToCodingMessage, coderStatusLabel, everyoneSubmitted, membersNotInRound, reopenMessage, startReviewMessage,
   unsubmittedNames,
 } from './roundLabels';
 
@@ -99,6 +99,17 @@ export function RoundDetail({ groupId, round, onBack, onChanged }: RoundDetailPr
       confirmLabel: 'Start review',
     });
     if (ok) await run(() => startReview(round.id, d.diagramId));
+  };
+
+  // Undoes Start review: codes kept, submissions and consensus picks cleared.
+  const handleBackToCoding = async (d: RoundDiagram) => {
+    const ok = await confirmAsync({
+      title: 'Back to coding',
+      message: backToCodingMessage(d.title),
+      confirmLabel: 'Back to coding',
+      variant: 'destructive',
+    });
+    if (ok) await run(() => backToCoding(round.id, d.diagramId));
   };
 
   // Spec §3.7: to fix a consensus mistake; finalizing again writes a new version.
@@ -286,6 +297,16 @@ export function RoundDetail({ groupId, round, onBack, onChanged }: RoundDetailPr
                             : secondaryButtonStyle}
                         >
                           Start review
+                        </button>
+                      )}
+                      {d.state === 'review' && (
+                        <button
+                          onClick={() => void handleBackToCoding(d)}
+                          disabled={busy}
+                          className={smallButton}
+                          style={secondaryButtonStyle}
+                        >
+                          Back to coding
                         </button>
                       )}
                       {isOpen(d) && (
